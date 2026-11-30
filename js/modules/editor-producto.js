@@ -818,6 +818,8 @@ const EditorProducto = (() => {
   background: white; border-radius: 10px; padding: 24px;
   z-index: 2001; min-width: 380px; max-width: 480px; width: 90%;
   box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+  /* Con muchos renglones (detalle de una compra) se scrollea la ventana, no la pantalla de atrás */
+  box-sizing: border-box; max-height: 90vh; overflow-y: auto; overscroll-behavior: contain;
 }
 .ed-familia-overlay {
   position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 2000;
