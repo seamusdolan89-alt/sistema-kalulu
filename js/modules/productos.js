@@ -1,4 +1,5 @@
-﻿import GruposSustitutos from './grupos_sustitutos.js';
+﻿import Buscador from './buscador_productos.js?v=2';
+import GruposSustitutos from './grupos_sustitutos.js';
 // REGLA: los grupos de sustitutos (tabla producto_sustitutos) se leen y se escriben SOLO por el
 // motor (grupos_sustitutos.js): stockDelGrupo, miembrosDe, referenciaRealDe, agruparConReferencia,
 // aplicarCambioReferencia, moverMiembro, quitarDelGrupo... Nunca con SQL propio en esta pantalla:
@@ -194,7 +195,7 @@ const Productos = (() => {
     const q = llano(state.filters.query.trim());
     if (q) {
       filtered = filtered.filter(p =>
-        llano(p.nombre).includes(q) ||
+        Buscador.coincide(p.nombre, q) ||
         llano(p.todos_codigos_barras || p.codigo_barras).includes(q)
       );
     }
@@ -216,7 +217,7 @@ const Productos = (() => {
       filtered = filtered.filter(p =>
         cf.nombre.type === 'igual'
           ? llano(p.nombre) === v
-          : llano(p.nombre).includes(v)
+          : Buscador.coincide(p.nombre, v)
       );
     }
 
@@ -1808,10 +1809,10 @@ Deja de venderse en el POS y no vuelve a pedirse.${extra}`)) return;
     if (!dropdown) return;
     const llano = window.SGA_Utils.sinTildes;
     const buscado = llano(q);
-    const results = state.productos.filter(p =>
-      llano(p.nombre).includes(buscado) ||
+    const results = Buscador.ordenar(state.productos.filter(p =>
+      Buscador.coincide(p.nombre, q) ||
       llano(p.todos_codigos_barras || p.codigo_barras).includes(buscado)
-    ).slice(0, 10);
+    ), q).slice(0, 10);
 
     if (!results.length) { dropdown.classList.add('hidden'); return; }
 
@@ -2144,12 +2145,12 @@ Deja de venderse en el POS y no vuelve a pedirse.${extra}`)) return;
     if (!dropdown) return;
     const llano = window.SGA_Utils.sinTildes;
     const buscado = llano(q);
-    const results = state.productos.filter(p => {
+    const results = Buscador.ordenar(state.productos.filter(p => {
       if (p.id === assignMadreState.targetProductId) return false;
       if (assignMadreState.soloMadres && !(p.es_madre === 1 || p.es_madre === '1')) return false;
-      return llano(p.nombre).includes(buscado) ||
+      return Buscador.coincide(p.nombre, q) ||
              llano(p.todos_codigos_barras || p.codigo_barras).includes(buscado);
-    }).slice(0, 15);
+    }), q).slice(0, 15);
 
     if (!results.length) { dropdown.classList.add('hidden'); return; }
 

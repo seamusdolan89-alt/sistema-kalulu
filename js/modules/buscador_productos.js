@@ -73,40 +73,132 @@ const SGA_Buscador = (() => {
     return rows[0] || null;
   }
 
+  // ── Busqueda por texto: palabras en cualquier orden, sin tildes ─────────────
+
+  /** Lo tipeado, normalizado: "  Suavizante   VÍVERE " -> 'suavizante vivere' */
+  function frase(q) {
+    return window.SGA_Utils.sinTildes(q).split(/\s+/).filter(Boolean).join(' ');
+  }
+
+  /**
+   * Palabras que tiene que tener el nombre. Un numero pegado a su unidad se separa
+   * ("500ml" -> '500', 'ml') para encontrar tambien "500 ml".
+   */
+  function palabras(q) {
+    return frase(q).replace(/([0-9])(?=[a-zñ])/g, '$1 ').split(' ').filter(Boolean);
+  }
+
+  // Para que un "%" o "_" tipeado se busque como tal (ej. "leche 0%")
+  const escLike = s => s.replace(/[!%_]/g, '!$&');
+  const LIKE = "LIKE ? ESCAPE '!'";
+
+  // Condicion "estan todas las palabras" sobre una expresion SQL ya normalizada
+  function todas(expr, lista) {
+    return {
+      sql: '(' + (lista.map(() => `${expr} ${LIKE}`).join(' AND ') || '0') + ')',
+      params: lista.map(w => `%${escLike(w)}%`),
+    };
+  }
+
+  /**
+   * Fragmento SQL para las pantallas con consulta propia (filtros especiales):
+   * todas las palabras de `q` presentes en `columna`, en cualquier orden.
+   * Devuelve { sql, params }.
+   */
+  function condicionNombre(columna, q) {
+    return todas(`sin_tildes(${columna})`, palabras(q));
+  }
+
+  /** Lo mismo para filtros en memoria. Una busqueda vacia coincide con todo. */
+  function coincide(texto, q) {
+    const llano = window.SGA_Utils.sinTildes(texto);
+    return palabras(q).every(w => llano.includes(w));
+  }
+
+  /**
+   * Ordena una lista ya filtrada: nombre igual a lo tipeado, que empieza asi,
+   * que tiene la frase al comienzo de una palabra, que la contiene, y el resto.
+   * Dentro de cada grupo se respeta el orden que traia.
+   */
+  function ordenar(lista, q, nombreDe = x => x.nombre) {
+    const buscada = frase(q);
+    const rango = x => {
+      const n = window.SGA_Utils.sinTildes(nombreDe(x));
+      if (n === buscada) return 0;
+      if (n.startsWith(buscada)) return 1;
+      if ((' ' + n).includes(' ' + buscada)) return 2;
+      return n.includes(buscada) ? 3 : 4;
+    };
+    return lista.map(x => [rango(x), x]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
+  }
+
   /**
    * Busqueda por nombre o por codigo, para los dropdowns con autocompletado.
-   * El nombre va por LIKE sin distinguir tildes; el codigo se compara contra todas las variantes,
-   * asi que escanear tambien encuentra al producto desde el buscador de texto.
+   * La usan todas las pantallas que buscan productos.
+   *
+   * - Nombre: todas las palabras, en cualquier orden y sin distinguir tildes.
+   * - Codigo (si se tipeo una sola "palabra"): completo, con las variantes de
+   *   ceros; o una parte (3 caracteres o mas) mientras no sea un codigo entero:
+   *   un codigo de 12+ digitos desconocido no tiene que traer otro producto.
+   *
+   * Devuelve la fila de productos mas `codigo` (principal), `stock` y
+   * `categoria_nombre`.
+   *
+   * @param {{sucursalId?, limite?: number, minimo?: number, excluir?: Array}} opciones
+   *        minimo = caracteres a partir de los cuales busca; excluir = ids que no van.
    */
-  function porTexto(q, { sucursalId = null, limite = 20 } = {}) {
+  function porTexto(q, { sucursalId = null, limite = 20, minimo = 2, excluir = [] } = {}) {
     const texto = String(q ?? '').trim();
-    if (texto.length < 2) return [];
+    if (!texto || texto.length < minimo) return [];
 
-    const variantes = variantesCodigo(texto);
-    const ph = variantes.length ? variantes.map(() => '?').join(',') : "''";
-    const llano = window.SGA_Utils.sinTildes(texto);
+    const lista = palabras(texto);
+    const buscada = frase(texto);
+    const nombre = todas('n.llano', lista);
+    const alComienzo = todas("' ' || n.llano", lista.map(w => ' ' + w));
 
-    // Orden: primero el nombre IGUAL a lo tipeado, despues los que EMPIEZAN con
-    // eso y por ultimo los que solo lo contienen (cada grupo alfabetico). Con
-    // solo `ORDER BY nombre` + LIMIT, un producto llamado exactamente "Naranja"
-    // quedaba fuera de los resultados si habia mas de `limite` productos que
-    // contienen "naranja" y van antes en el alfabeto (gaseosas, jugos, dulces).
+    const unaPalabra = !/\s/.test(texto);
+    const variantes = unaPalabra ? variantesCodigo(texto) : [];
+    const exacto = variantes.length
+      ? `EXISTS (SELECT 1 FROM codigos_barras WHERE producto_id = p.id
+                   AND codigo IN (${variantes.map(() => '?').join(',')}))`
+      : '0';
+    const conParcial = unaPalabra && texto.length >= 3 && !/^[0-9]{12,}$/.test(texto);
+    const parcial = conParcial
+      ? `EXISTS (SELECT 1 FROM codigos_barras WHERE producto_id = p.id AND codigo ${LIKE})`
+      : '0';
+    const pParcial = conParcial ? [`%${escLike(texto)}%`] : [];
+    const fuera = excluir.length ? `AND p.id NOT IN (${excluir.map(() => '?').join(',')})` : '';
+
+    // MATERIALIZED: el nombre se normaliza una sola vez por producto.
     return db().query(`
-      SELECT DISTINCT p.*,
+      WITH n AS MATERIALIZED (
+        SELECT id, sin_tildes(nombre) AS llano FROM productos WHERE activo = 1
+      )
+      SELECT p.*,
              (SELECT codigo FROM codigos_barras
                WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) AS codigo,
+             (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria_nombre,
              COALESCE(s.cantidad, 0) AS stock
-      FROM productos p
+      FROM n
+      JOIN productos p ON p.id = n.id
       LEFT JOIN stock s ON s.producto_id = p.id AND s.sucursal_id = ?
-      LEFT JOIN codigos_barras cb ON cb.producto_id = p.id
-      WHERE p.activo = 1
-        AND (sin_tildes(p.nombre) LIKE ? OR cb.codigo IN (${ph}))
-      ORDER BY CASE WHEN sin_tildes(p.nombre) = ? THEN 0
-                    WHEN sin_tildes(p.nombre) LIKE ? THEN 1
-                    ELSE 2 END,
-               sin_tildes(p.nombre)
+      WHERE (${nombre.sql} OR ${exacto} OR ${parcial}) ${fuera}
+      ORDER BY CASE WHEN ${exacto} OR n.llano = ? THEN 0
+                    WHEN n.llano ${LIKE} THEN 1
+                    WHEN ' ' || n.llano ${LIKE} THEN 2
+                    WHEN n.llano ${LIKE} THEN 3
+                    WHEN ${alComienzo.sql} THEN 4
+                    WHEN ${nombre.sql} THEN 5
+                    ELSE 6 END,
+               n.llano
       LIMIT ${Number(limite) || 20}
-    `, [sucursalId, '%' + llano + '%', ...variantes, llano, llano + '%']) || [];
+    `, [
+      sucursalId,
+      ...nombre.params, ...variantes, ...pParcial, ...excluir,
+      ...variantes, buscada,
+      `${escLike(buscada)}%`, `% ${escLike(buscada)}%`, `%${escLike(buscada)}%`,
+      ...alComienzo.params, ...nombre.params,
+    ]) || [];
   }
 
   /**
@@ -248,7 +340,10 @@ const SGA_Buscador = (() => {
     return { reset };
   }
 
-  return { variantesCodigo, porCodigo, porTexto, pintarDropdown, attachDropdownKeyboard };
+  return {
+    variantesCodigo, porCodigo, porTexto, condicionNombre, coincide, ordenar,
+    pintarDropdown, attachDropdownKeyboard,
+  };
 })();
 
 window.SGA_Buscador = SGA_Buscador;

@@ -4,7 +4,7 @@
  * Flujo: borrador → revisada → confirmada → enviada → recibiendo → recibida_parcial → cerrada
  */
 
-import Buscador from './buscador_productos.js';
+import Buscador from './buscador_productos.js?v=2';
 import GruposSustitutos from './grupos_sustitutos.js';
 import { crearCalculadorSinStock, inicioUltimosDias } from './quiebres.js';
 // REGLA: los grupos de sustitutos (tabla producto_sustitutos) se leen y se escriben SOLO por el
@@ -1280,17 +1280,9 @@ const Ordenes = (() => {
     const buscar = (q) => {
       hl = -1;
       if (!q.trim()) { results.innerHTML = ''; return; }
-      const vars = Buscador.variantesCodigo(q);
-      const res = db().query(`
-        SELECT DISTINCT p.id, p.nombre, COALESCE(st.cantidad, 0) AS stock
-        FROM productos p
-        LEFT JOIN stock st ON st.producto_id = p.id AND st.sucursal_id = ?
-        LEFT JOIN codigos_barras cb ON cb.producto_id = p.id
-        WHERE p.activo = 1 AND p.id != ?
-          AND (sin_tildes(p.nombre) LIKE ? OR cb.codigo IN (${vars.map(() => '?').join(',') || "''"}))
-        ORDER BY sin_tildes(p.nombre)
-        LIMIT 20
-      `, [ui.user.sucursal_id, productoId, `%${window.SGA_Utils.sinTildes(q)}%`, ...vars]);
+      const res = Buscador.porTexto(q, {
+        sucursalId: ui.user.sucursal_id, limite: 20, minimo: 1, excluir: [productoId],
+      });
 
       results.innerHTML = res.length
         ? res.map(p => `
@@ -1961,19 +1953,7 @@ const Ordenes = (() => {
     agHlIdx = -1;
     const texto = q.trim();
     if (!texto) { ge('ord-agregar-results').innerHTML = ''; return; }
-    const res = db().query(`
-      SELECT p.id, p.nombre, COALESCE(st.cantidad, 0) AS stock
-      FROM productos p
-      LEFT JOIN stock st ON st.producto_id = p.id AND st.sucursal_id = ?
-      WHERE p.activo = 1
-        AND (sin_tildes(p.nombre) LIKE ? OR EXISTS (
-          SELECT 1 FROM codigos_barras
-          WHERE producto_id = p.id
-            AND codigo IN (${Buscador.variantesCodigo(q).map(() => '?').join(',') || "''"})
-        ))
-      ORDER BY sin_tildes(p.nombre)
-      LIMIT 20
-    `, [ui.user.sucursal_id, `%${window.SGA_Utils.sinTildes(q)}%`, ...Buscador.variantesCodigo(q)]);
+    const res = Buscador.porTexto(q, { sucursalId: ui.user.sucursal_id, limite: 20, minimo: 1 });
 
     const resultsHtml = res.length
       ? res.map(p => `

@@ -1,10 +1,10 @@
-/**
+﻿/**
  * informes.js — Reports Module
  */
 
 import GruposSustitutos from './grupos_sustitutos.js';
 import { analizarQuiebres, cierresDeDias, inicioHistorial, leerMovimiento } from './quiebres.js';
-import Buscador from './buscador_productos.js';
+import Buscador from './buscador_productos.js?v=2';
 // Import estatico (no window.SGA_Familia), igual que compras_v2.js/editor-producto.js/
 // operaciones_stock.js: el wizard de familia se abre tambien desde "Precios y Etiquetas".
 import Familia from './familia.js';
@@ -2436,7 +2436,7 @@ const Informes = (() => {
   // el nombre de un miembro, no en el de la referencia.
   const grupoCoincide = (g, needle) => {
     if (!needle) return true;
-    const en = (s) => window.SGA_Utils.sinTildes(s).includes(needle);
+    const en = (s) => Buscador.coincide(s, needle);
     return en(g.ref_nombre) || en(g.ref_codigo) || g.miembros.some(m => en(m.nombre) || en(m.codigo));
   };
 
@@ -2447,7 +2447,7 @@ const Informes = (() => {
     const conProblema = gruposFiltrados.filter(g => g.anomalia).length;
     let sinGrupo = state.sustMostrarSinGrupo ? queryProductosSinGrupo() : null;
     if (sinGrupo && needle) {
-      sinGrupo = sinGrupo.filter(r => window.SGA_Utils.sinTildes(r.nombre).includes(needle) || window.SGA_Utils.sinTildes(r.codigo).includes(needle));
+      sinGrupo = sinGrupo.filter(r => Buscador.coincide(r.nombre, needle) || Buscador.coincide(r.codigo, needle));
     }
     return `
       <div class="inf-report-header">
@@ -3067,7 +3067,7 @@ const Informes = (() => {
     };
     const allRows = [[ed.title], [ed.periodo], [], ed.headers, ...ed.data];
     const csv = allRows.map(row => row.map(escCell).join(',')).join('\n');
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['' + csv], { type: 'text/csv;charset=utf-8;' });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
     a.href = url;

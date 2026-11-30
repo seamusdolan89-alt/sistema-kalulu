@@ -2,7 +2,7 @@
 // POS usa SGA_Clientes.getTopeDisponible() para el limite de fiado, y depender
 // del preload de app.js dejaba ese control mudo en una pestaña vieja.
 import './clientes.js';
-import Buscador from './buscador_productos.js';
+import Buscador from './buscador_productos.js?v=2';
 // Motor de impresion del ticket (documento aislado + ancho de rollo configurable). Antes el boton
 // "Imprimir ticket" hacia window.print() de la pantalla ENTERA, con los botones y todo.
 import Impresion from './impresion.js';
@@ -761,29 +761,10 @@ export const POS = (() => {
     const _hasOrphanCart = state.cart.length > 0;
 
     // ── PRODUCT SEARCH ─────────────────────────────────────────────
-    const searchProductos = (q) => {
-      const like = `%${q}%`;
-      const llano = window.SGA_Utils.sinTildes(q);
-      // Primero el nombre IGUAL a lo tipeado, despues los que EMPIEZAN con eso y
-      // por ultimo los que solo lo contienen. Con solo `ORDER BY nombre` + LIMIT
-      // 12, un producto llamado exactamente "Naranja" no aparecia si habia mas de
-      // 12 productos con "naranja" en el nombre que van antes en el alfabeto.
-      return window.SGA_DB.query(`
-        SELECT DISTINCT p.id, p.nombre, p.precio_venta, p.costo,
-          p.stock_minimo,
-          (SELECT codigo FROM codigos_barras WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) as codigo,
-          COALESCE(st.cantidad, 0) AS stock_actual
-        FROM productos p
-        LEFT JOIN codigos_barras cb ON cb.producto_id = p.id
-        LEFT JOIN stock st ON st.producto_id = p.id AND st.sucursal_id = ?
-        WHERE p.activo = 1 AND (sin_tildes(p.nombre) LIKE ? OR cb.codigo LIKE ?)
-        ORDER BY CASE WHEN sin_tildes(p.nombre) = ? THEN 0
-                      WHEN sin_tildes(p.nombre) LIKE ? THEN 1
-                      ELSE 2 END,
-                 sin_tildes(p.nombre)
-        LIMIT 12
-      `, [state.currentSucursal.id, `%${llano}%`, like, llano, llano + '%']);
-    };
+    // Motor unico (buscador_productos.js)
+    const searchProductos = (q) =>
+      Buscador.porTexto(q, { sucursalId: state.currentSucursal.id, limite: 12, minimo: 1 })
+        .map(p => ({ ...p, stock_actual: p.stock }));
 
     // Etiqueta de stock disponible para el dropdown de busqueda.
     // NO se muestra la unidad: productos.unidad_venta es texto libre y en los
@@ -2585,7 +2566,8 @@ export const POS = (() => {
     const devSearchVentas = (q, expandido) => {
       if (!q || q.length < 2 || !state.currentSucursal) return [];
       const like = `%${q}%`;
-      const likeNombre = `%${window.SGA_Utils.sinTildes(q)}%`;
+      const enCliente = Buscador.condicionNombre("COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')", q);
+      const enProducto = Buscador.condicionNombre('p.nombre', q);
       // El buscador dice "codigo de barras" y de verdad acepta uno, asi que
       // tiene que tolerar las mismas diferencias de ceros que el resto del
       // sistema: un EAN-8 puede llegar expandido a EAN-13 y un UPC-A guardado
@@ -2606,13 +2588,13 @@ export const POS = (() => {
           WHERE v.sucursal_id = ? AND v.estado = 'completada'
             ${dateFilter}
             AND (
-              sin_tildes(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) LIKE ?
-              OR sin_tildes(p.nombre) LIKE ?
+              ${enCliente.sql}
+              OR ${enProducto.sql}
               OR cb.codigo IN (${codPh})
               OR LOWER(v.id) LIKE LOWER(?)
             )
           ORDER BY v.fecha DESC LIMIT 40
-        `, [state.currentSucursal.id, likeNombre, likeNombre, ...codVariantes, like]);
+        `, [state.currentSucursal.id, ...enCliente.params, ...enProducto.params, ...codVariantes, like]);
       } catch (e) { console.warn('devSearchVentas:', e); return []; }
     };
 

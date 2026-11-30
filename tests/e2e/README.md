@@ -145,7 +145,8 @@ sale "vacío" inesperadamente.
 | `test_pestana_unica.py` | Una sola pestaña por base: bloqueo de la segunda, "Usar acá" sin perder datos, POS y Admin-POS conviven |
 | `test_caja_ventanas_seguras.py` | Egreso e ingreso de caja: no se cierran con un clic afuera, confirman antes de descartar, muestran confirmación y suben al guardar |
 | `test_nota_debito_proveedor.py` | Nota de débito de proveedor (solo Admin-POS): suma deuda, ingresa stock si se tilda, no toca costos, se paga como comprobante, se anula, y sincroniza |
-| `test_buscadores_sin_tildes.py` | Los buscadores de productos encuentran con y sin tildes; la función SQL sobrevive a guardados y backup; control estático para pantallas nuevas |
+| `test_buscadores_sin_tildes.py` | Los buscadores de productos encuentran con y sin tildes y las palabras en cualquier orden; reglas del motor (orden de resultados, códigos, `%`, "500ml", velocidad); la función SQL sobrevive a guardados y backup; control estático para que ninguna pantalla arme su propia búsqueda |
+| `test_detalle_compra_scroll.py` | El detalle de compra (Editor de producto) y el de venta (Clientes) con muchos renglones entran en la pantalla y se scrollean sin mover la de atrás |
 | `test_sync_monitor_atrasados.py` | Admin-POS trae documentos que llegan con hora anterior al cursor (20 min por ciclo, 3 días una vez por día), sin revivir anulados |
 | `test_informes_aging_cc.py` | Aging Cuenta Corriente (25/11/2026) con el cobro real: descuenta cobros e importados guardados sin sucursal, "Impaga desde"/mora según la deuda impaga más vieja (pagos FIFO), saldados fuera, ventas anuladas ignoradas y total = suma de saldos |
 | `test_clientes_ultima_visita.py` | "Última visita" / "Días sin comprar" calculados desde ventas y cobros (25/11/2026): lista, estadísticas y tabla de familia; compra reciente con la columna vieja atrasada, pago sin compra, venta anulada, sin movimientos y ajustes |

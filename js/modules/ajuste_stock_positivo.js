@@ -11,7 +11,7 @@
  *    devoluciones del POS.
  *  - No valida contra el stock disponible: sumar no depende de lo que haya.
  */
-import Buscador from './buscador_productos.js';
+import Buscador from './buscador_productos.js?v=2';
 'use strict';
 
 const AjusteStockPositivo = (() => {
@@ -29,19 +29,7 @@ const AjusteStockPositivo = (() => {
   // ── Búsqueda ──────────────────────────────────────────────────────────────
 
   function searchProductos(q) {
-    return db().query(`
-      SELECT p.id, p.nombre, p.costo, p.precio_venta, p.unidad_venta,
-             (SELECT codigo FROM codigos_barras
-              WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) AS codigo,
-             COALESCE(s.cantidad, 0) AS stock
-      FROM productos p
-      LEFT JOIN stock s ON s.producto_id = p.id AND s.sucursal_id = ?
-      WHERE p.activo = 1 AND (sin_tildes(p.nombre) LIKE ? OR EXISTS (
-        SELECT 1 FROM codigos_barras WHERE producto_id = p.id AND codigo = ?
-      ))
-      ORDER BY sin_tildes(p.nombre)
-      LIMIT 20
-    `, [sucursalId, `%${window.SGA_Utils.sinTildes(q)}%`, q]);
+    return Buscador.porTexto(q, { sucursalId, limite: 20 });
   }
 
   // Motor unico (buscador_productos.js): tolera las diferencias de ceros a la

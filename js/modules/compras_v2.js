@@ -5,7 +5,7 @@
 // abierta desde antes del deploy tuviera el codigo nuevo con el bootstrap
 // viejo, y el wizard no se abriera nunca sin decir nada.
 import Familia from './familia.js';
-import Buscador from './buscador_productos.js';
+import Buscador from './buscador_productos.js?v=2';
 import GruposSustitutos from './grupos_sustitutos.js';
 
 const ComprasV2 = (() => {
@@ -1973,17 +1973,8 @@ const ComprasV2 = (() => {
       lpQuerySaved = q;
       lpHighlight = -1;
       if (q.length < 2) { lpDd.style.display = 'none'; lpResults = []; return; }
-      // Search by name (LIKE) or any barcode (exact), including aliases
-      lpResults = db().query(`
-        SELECT p.id, p.nombre, p.costo, p.iva, p.unidad_compra, p.unidades_por_paquete_compra,
-               (SELECT codigo FROM codigos_barras WHERE producto_id=p.id AND es_principal=1 LIMIT 1) AS barcode
-        FROM productos p
-        WHERE p.activo = 1 AND (
-          sin_tildes(p.nombre) LIKE ?
-          OR EXISTS (SELECT 1 FROM codigos_barras WHERE producto_id=p.id AND codigo=?)
-        )
-        GROUP BY p.id ORDER BY sin_tildes(p.nombre) LIMIT 15
-      `, [`%${window.SGA_Utils.sinTildes(q)}%`, q]);
+      lpResults = Buscador.porTexto(q, { sucursalId: state.currentUser?.sucursal_id, limite: 15 })
+        .map(r => ({ ...r, barcode: r.codigo }));
       if (!lpResults.length) { lpDd.style.display = 'none'; return; }
       lpDd.innerHTML = lpResults.map((r, i) => `
         <div class="cv2-dd-item" data-i="${i}">
