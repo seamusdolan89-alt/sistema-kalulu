@@ -1,10 +1,13 @@
 """
-tests/e2e/test_buscadores_sin_tildes.py — Los buscadores de productos ignoran las tildes.
+tests/e2e/test_buscadores_sin_tildes.py — Los buscadores de productos ignoran las tildes y
+encuentran las palabras en cualquier orden.
 
 Caso real (30/11/2026): "Vivere suavizante" y "Vívere suavizante" no aparecían juntos; había que
 tipear el nombre con la tilde exacta.
 
-Cubre: el motor único, las pantallas con consulta propia (por su propio campo de búsqueda), que la
+Después se pidió poder escribir "suavizante vivere" y unificar las pantallas en el motor único.
+
+Cubre: el motor único (orden de resultados, códigos, "%", "500ml"), cada pantalla por su propio campo de búsqueda, que la
 función SQL sobreviva a los guardados (sql.js la pierde en cada export) y a un backup, y un control
 estático para que una pantalla nueva no vuelva a comparar nombres de producto con tildes.
 
@@ -25,7 +28,7 @@ from helpers import BASE_URL, block_firebase, enable_dev_mode, login_via_seed
 
 RAIZ = os.path.join(os.path.dirname(__file__), "..", "..")
 NOMBRES = ["Vivere Suavizante Clasico", "Vívere Suavizante Aromas", "VÍVERE Súavizante Mayúsculas"]
-TIPEOS = ["vivere suav", "vívere súav", "VÍVERE SUAV"]
+TIPEOS = ["vivere suav", "vívere súav", "VÍVERE SUAV", "suav vivere", "  SÚAVIZANTE   vívere "]
 
 SEMBRAR = """(nombres) => {
   const db = window.SGA_DB, now = new Date().toISOString();
@@ -43,7 +46,9 @@ SEMBRAR = """(nombres) => {
 def control_estatico():
     # Comparaciones de texto sobre productos que no pasan por sin_tildes / sinTildes.
     malos = [r"(?<!sin_tildes\()\b(p\.)?nombre\s+LIKE", r"LOWER\(p?\.?nombre\)\s+LIKE",
-             r"\bnombre\s*\|\|\s*''\)\.toLowerCase\(\)\.includes"]
+             r"\bnombre\s*\|\|\s*''\)\.toLowerCase\(\)\.includes",
+             # fuera del motor nadie arma su propia comparación de frase entera
+             r"sin_tildes\((p\.)?nombre\)\s+LIKE", r"llano\(p\.nombre\)\.includes"]
     permitidos = {"clientes.js", "pos.js:clientes"}
     hallazgos = []
     for path in glob.glob(os.path.join(RAIZ, "js", "modules", "*.js")):
@@ -51,6 +56,9 @@ def control_estatico():
         for n, linea in enumerate(open(path, encoding="utf-8"), 1):
             if archivo in permitidos or "apellido" in linea:     # buscadores de clientes
                 continue
+            if archivo == "buscador_productos.js" or (
+                    archivo == "compras_v2.js" and linea.strip() == "AND sin_tildes(nombre) LIKE ?"):
+                continue        # el motor, y el emparejado automático de una factura (no es un buscador)
             if any(re.search(p, linea) for p in malos):
                 hallazgos.append(f"{archivo}:{n}: {linea.strip()}")
     assert not hallazgos, "Búsqueda de productos que distingue tildes:\n" + "\n".join(hallazgos)
@@ -88,6 +96,50 @@ def ir(page, hash_, campo):
     page.wait_for_timeout(500)
 
 
+def reglas_del_motor(page, motor):
+    page.evaluate("""() => {
+      const db = window.SGA_DB;
+      const alta = (id, nombre, codigo) => {
+        db.run(`INSERT INTO productos (id, nombre, activo, costo, precio_venta) VALUES (?, ?, 1, 1, 2)`, [id, nombre]);
+        if (codigo) db.run(`INSERT INTO codigos_barras (id, producto_id, codigo, es_principal) VALUES (?, ?, ?, 1)`,
+                           ['cb-' + id, id, codigo]);
+      };
+      // 25 que van antes en el alfabeto y también contienen "naranja"
+      for (let i = 0; i < 25; i++) alta('n' + i, 'Agua sabor Naranja ' + String(i).padStart(2, '0'));
+      alta('naranja', 'Naranja', '7790001112223');
+      alta('jugo', 'Naranjada Jugo');
+      alta('seven', 'Gaseosa 500 ml Cola', '7791112223334');
+      alta('pegado', 'Gaseosa 500ml Lima', '22000018465');
+      alta('cero', 'Leche 0% Larga Vida');
+      alta('cien', 'Leche 100 Larga Vida');
+    }""")
+    r = page.evaluate(motor, "naranja")
+    assert r[0] == "Naranja" and r[1] == "Naranjada Jugo", r[:3]
+    for q in ["500ml gaseosa", "gaseosa 500 ml", "ml 500 gaseosa"]:
+        assert sorted(page.evaluate(motor, q)) == ["Gaseosa 500 ml Cola", "Gaseosa 500ml Lima"], (q, page.evaluate(motor, q))
+    assert page.evaluate(motor, "gaseosa cola lima") == []                 # tienen que estar TODAS
+    assert page.evaluate(motor, "leche 0%") == ["Leche 0% Larga Vida"]     # % no es comodín
+    assert page.evaluate(motor, "__") == []
+    assert page.evaluate(motor, "7790001112223") == ["Naranja"]            # código completo
+    assert page.evaluate(motor, "0022000018465") == ["Gaseosa 500ml Lima"]  # ceros a la izquierda
+    assert page.evaluate(motor, "00011122") == ["Naranja"]                 # parte de un código
+    assert page.evaluate(motor, "779000111222") == []                      # un código entero desconocido no trae otro
+    excl = "() => window.SGA_Buscador.porTexto('naranja', { limite: 3, excluir: ['naranja'] }).map(r => r.nombre)"
+    assert page.evaluate(excl)[0] == "Naranjada Jugo"
+    ms = page.evaluate("""() => {
+      const db = window.SGA_DB;
+      for (let i = 0; i < 5000; i++) db.run(`INSERT INTO productos (id, nombre, activo) VALUES (?, ?, 1)`,
+        ['perf' + i, 'Producto de relleno número ' + i + ' x 500 grs']);
+      const t = performance.now();
+      for (const q of ['relleno numero', 'suavizante vivere', 'grs 500 relleno producto']) window.SGA_Buscador.porTexto(q);
+      const ms = (performance.now() - t) / 3;
+      db.run(`DELETE FROM productos WHERE id LIKE 'perf%'`);
+      return ms;
+    }""")
+    assert ms < 400, f"La búsqueda tarda {ms:.0f} ms con 5000 productos"
+    print(f"OK - orden, códigos, unidades y comodines ({ms:.0f} ms por búsqueda con 5000 productos)")
+
+
 def main():
     control_estatico()
     with sync_playwright() as p:
@@ -116,6 +168,8 @@ def main():
             page.evaluate("() => window.SGA_DB.exportarBackup()")
         assert len(page.evaluate(motor, "vivere")) == 3, "Se perdió la función al exportar un backup"
         print("OK - motor único (también tras guardar y exportar)")
+
+        reglas_del_motor(page, motor)
 
         for ruta in ["roturas", "vencimientos", "consumo_interno", "ajuste_stock", "ajuste_stock_positivo"]:
             ir(page, ruta, "#ci-search-input")

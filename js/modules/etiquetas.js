@@ -10,7 +10,7 @@
  * Compras integration: if localStorage has 'etiquetas_pending' (JSON array of
  * { id, nombre, precio_venta, codigo, cantidad }), those items are pre-loaded.
  */
-import Buscador from './buscador_productos.js';
+import Buscador from './buscador_productos.js?v=2';
 // Tamano/modelo de etiqueta configurable por equipo (pantalla Configuracion de impresion).
 import Impresion from './impresion.js';
 
@@ -516,19 +516,7 @@ const mod = {
       return;
     }
     this._state.searchTimer = setTimeout(() => {
-      const like = `%${q.toLowerCase()}%`;
-      const likeNombre = `%${window.SGA_Utils.sinTildes(q)}%`;
-      const rows = this._db().query(`
-        SELECT p.id, p.nombre, p.precio_venta,
-          (SELECT codigo FROM codigos_barras
-           WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) AS codigo
-        FROM productos p
-        WHERE p.activo = 1
-          AND (sin_tildes(p.nombre) LIKE ?
-               OR EXISTS (SELECT 1 FROM codigos_barras WHERE producto_id = p.id AND codigo LIKE ?))
-        ORDER BY sin_tildes(p.nombre)
-        LIMIT 20
-      `, [likeNombre, like]) || [];
+      const rows = Buscador.porTexto(q, { limite: 20 });
 
       this._state.results = rows;
       this._state.showDrop = true;

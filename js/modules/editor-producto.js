@@ -1,3 +1,4 @@
+import Buscador from './buscador_productos.js?v=2';
 /**
  * editor-producto.js — Full-page Product Editor
  *
@@ -1457,16 +1458,8 @@ const EditorProducto = (() => {
     if (!dropdown) return;
     if (!q || q.length < 2) { dropdown.style.display = 'none'; return; }
 
-    const results = window.SGA_DB.query(`
-      SELECT p.id, p.nombre,
-        (SELECT codigo FROM codigos_barras
-         WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) AS codigo_barras
-      FROM productos p
-      WHERE p.activo = 1 AND p.id != ? AND (sin_tildes(p.nombre) LIKE ? OR EXISTS (
-        SELECT 1 FROM codigos_barras WHERE producto_id = p.id AND codigo LIKE ?
-      ))
-      ORDER BY sin_tildes(p.nombre) LIMIT 10
-    `, [state.productoId, `%${window.SGA_Utils.sinTildes(q)}%`, `%${q}%`]);
+    const results = Buscador.porTexto(q, { limite: 10, excluir: [state.productoId] })
+      .map(r => ({ ...r, codigo_barras: r.codigo }));
 
     if (!results.length) {
       dropdown.innerHTML = '<div class="ed-search-result-item ed-text-muted">Sin resultados</div>';
@@ -1506,18 +1499,8 @@ const EditorProducto = (() => {
       : []);
     existingIds.add(state.productoId);
 
-    const results = window.SGA_DB.query(`
-      SELECT p.id, p.nombre, cat.nombre AS categoria_nombre,
-        (SELECT codigo FROM codigos_barras
-         WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) AS codigo_barras
-      FROM productos p
-      LEFT JOIN categorias cat ON cat.id = p.categoria_id
-      WHERE p.activo = 1 AND p.id != ? AND (sin_tildes(p.nombre) LIKE ? OR EXISTS (
-        SELECT 1 FROM codigos_barras WHERE producto_id = p.id AND codigo LIKE ?
-      ))
-      ORDER BY sin_tildes(p.nombre) LIMIT 15
-    `, [state.productoId, `%${window.SGA_Utils.sinTildes(q)}%`, `%${q}%`])
-    .filter(pr => !existingIds.has(pr.id));
+    const results = Buscador.porTexto(q, { limite: 15, excluir: [...existingIds] })
+      .map(r => ({ ...r, codigo_barras: r.codigo }));
 
     if (!results.length) {
       dropdown.innerHTML = '<div class="ed-search-result-item ed-text-muted">Sin resultados</div>';
@@ -1717,19 +1700,20 @@ const EditorProducto = (() => {
         if (!q) { resultsDiv.style.display = 'none'; return; }
         const todosChk = ge('ed-buscar-madre-todos');
         const todos = todosChk?.checked;
+        const porNombre = Buscador.condicionNombre('p.nombre', q);
         const baseQuery = todos
           ? `SELECT p.id, p.nombre, p.es_madre,
                (CASE WHEN p.es_madre = 1 OR EXISTS(SELECT 1 FROM productos h WHERE h.producto_madre_id = p.id) THEN 1 ELSE 0 END) AS es_madre_efectivo
              FROM productos p
-             WHERE p.activo = 1 AND p.id != ? AND sin_tildes(p.nombre) LIKE ?
+             WHERE p.activo = 1 AND p.id != ? AND ${porNombre.sql}
              ORDER BY sin_tildes(p.nombre) LIMIT 10`
           : `SELECT p.id, p.nombre, p.es_madre,
                1 AS es_madre_efectivo
              FROM productos p
-             WHERE p.activo = 1 AND p.id != ? AND sin_tildes(p.nombre) LIKE ?
+             WHERE p.activo = 1 AND p.id != ? AND ${porNombre.sql}
                AND (p.es_madre = 1 OR EXISTS(SELECT 1 FROM productos h WHERE h.producto_madre_id = p.id))
              ORDER BY sin_tildes(p.nombre) LIMIT 10`;
-        const resultados = window.SGA_DB.query(baseQuery, [state.productoId, '%' + window.SGA_Utils.sinTildes(q) + '%']);
+        const resultados = window.SGA_DB.query(baseQuery, [state.productoId, ...porNombre.params]);
         if (!resultados.length) {
           resultsDiv.innerHTML = '<div class="ed-search-result-item ed-text-muted">Sin resultados</div>';
           resultsDiv.style.display = '';
@@ -1851,9 +1835,11 @@ const EditorProducto = (() => {
         ).map(r => r.id);
         const excludeIds = new Set([state.productoId, ...currentHijoIds]);
 
+        const porNombreHijo = Buscador.condicionNombre('nombre', q);
         const productos = window.SGA_DB.query(
-          "SELECT id, nombre, producto_madre_id, es_madre FROM productos WHERE activo = 1 AND sin_tildes(nombre) LIKE ? ORDER BY sin_tildes(nombre) LIMIT 15",
-          ['%' + window.SGA_Utils.sinTildes(q) + '%']
+          `SELECT id, nombre, producto_madre_id, es_madre FROM productos
+           WHERE activo = 1 AND ${porNombreHijo.sql} ORDER BY sin_tildes(nombre) LIMIT 15`,
+          porNombreHijo.params
         ).filter(pr => !excludeIds.has(pr.id));
 
         if (!productos.length) {

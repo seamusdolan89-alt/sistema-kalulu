@@ -28,7 +28,7 @@
  */
 
 import PagoWizard from './pago_proveedor_wizard.js';
-import './buscador_productos.js';
+import './buscador_productos.js?v=2';
 
 const SGA_NotaCreditoWizard = (() => {
 
