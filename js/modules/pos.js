@@ -2,7 +2,7 @@
 // POS usa SGA_Clientes.getTopeDisponible() para el limite de fiado, y depender
 // del preload de app.js dejaba ese control mudo en una pestaña vieja.
 import './clientes.js';
-import Buscador from './buscador_productos.js?v=2';
+import Buscador from './buscador_productos.js?v=3';
 // Motor de impresion del ticket (documento aislado + ancho de rollo configurable). Antes el boton
 // "Imprimir ticket" hacia window.print() de la pantalla ENTERA, con los botones y todo.
 import Impresion from './impresion.js';
@@ -2567,13 +2567,9 @@ export const POS = (() => {
       if (!q || q.length < 2 || !state.currentSucursal) return [];
       const like = `%${q}%`;
       const enCliente = Buscador.condicionNombre("COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')", q);
-      const enProducto = Buscador.condicionNombre('p.nombre', q);
-      // El buscador dice "codigo de barras" y de verdad acepta uno, asi que
-      // tiene que tolerar las mismas diferencias de ceros que el resto del
-      // sistema: un EAN-8 puede llegar expandido a EAN-13 y un UPC-A guardado
-      // desde un Excel numerico perdio su cero inicial (ver buscador_productos).
-      const codVariantes = Buscador.variantesCodigo(q);
-      const codPh = codVariantes.length ? codVariantes.map(() => '?').join(',') : "''";
+      // Los productos se buscan con la misma regla que en el resto del sistema
+      // (incluidos los dados de baja: la venta puede ser vieja)
+      const enProducto = Buscador.condicionProducto('vi.producto_id', q, { incluirInactivos: true });
       const dateFilter = expandido ? '' : `AND v.fecha >= date('now', '-90 days')`;
       try {
         return window.SGA_DB.query(`
@@ -2583,18 +2579,15 @@ export const POS = (() => {
           FROM ventas v
           LEFT JOIN clientes c ON c.id = v.cliente_id
           LEFT JOIN venta_items vi ON vi.venta_id = v.id
-          LEFT JOIN productos p ON p.id = vi.producto_id
-          LEFT JOIN codigos_barras cb ON cb.producto_id = p.id
           WHERE v.sucursal_id = ? AND v.estado = 'completada'
             ${dateFilter}
             AND (
               ${enCliente.sql}
               OR ${enProducto.sql}
-              OR cb.codigo IN (${codPh})
               OR LOWER(v.id) LIKE LOWER(?)
             )
           ORDER BY v.fecha DESC LIMIT 40
-        `, [state.currentSucursal.id, ...enCliente.params, ...enProducto.params, ...codVariantes, like]);
+        `, [state.currentSucursal.id, ...enCliente.params, ...enProducto.params, like]);
       } catch (e) { console.warn('devSearchVentas:', e); return []; }
     };
 

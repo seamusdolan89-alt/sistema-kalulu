@@ -25,7 +25,7 @@
  * Expone window.SGA_PeekProductos.
  */
 
-import Buscador from './buscador_productos.js?v=2';
+import Buscador from './buscador_productos.js?v=3';
 
 const SGA_PeekProductos = (() => {
 

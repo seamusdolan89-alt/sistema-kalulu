@@ -1,4 +1,4 @@
-﻿import Buscador from './buscador_productos.js?v=2';
+﻿import Buscador from './buscador_productos.js?v=3';
 import GruposSustitutos from './grupos_sustitutos.js';
 // REGLA: los grupos de sustitutos (tabla producto_sustitutos) se leen y se escriben SOLO por el
 // motor (grupos_sustitutos.js): stockDelGrupo, miembrosDe, referenciaRealDe, agruparConReferencia,
@@ -185,19 +185,13 @@ const Productos = (() => {
   const applyFilters = () => {
     let filtered = [...state.productos];
 
-    // Main search bar (FIX 1) — busca en TODOS los códigos de barras del
-    // producto, no solo el principal (ver todos_codigos_barras en
-    // loadProductos): un producto con más de un código escaneable (ej.
-    // Lysoform con 3 códigos distintos) no aparecía si se buscaba por uno
-    // de los secundarios, aunque el buscador del carrito del POS sí lo
-    // encontraba (ese usa codigos_barras sin filtrar por es_principal).
+    // Barra de búsqueda: la misma regla que el resto del sistema (motor único),
+    // que mira TODOS los códigos del producto; acá también entran los inactivos.
     const llano = window.SGA_Utils.sinTildes;
-    const q = llano(state.filters.query.trim());
+    const q = state.filters.query.trim();
     if (q) {
-      filtered = filtered.filter(p =>
-        Buscador.coincide(p.nombre, q) ||
-        llano(p.todos_codigos_barras || p.codigo_barras).includes(q)
-      );
+      const ids = Buscador.idsQueCoinciden(q, { incluirInactivos: true });
+      filtered = filtered.filter(p => ids.has(p.id));
     }
 
     // Column filters (FIX 3)
@@ -213,12 +207,13 @@ const Productos = (() => {
     }
 
     if (cf.nombre.value) {
-      const v = llano(cf.nombre.value);
-      filtered = filtered.filter(p =>
-        cf.nombre.type === 'igual'
-          ? llano(p.nombre) === v
-          : Buscador.coincide(p.nombre, v)
-      );
+      if (cf.nombre.type === 'igual') {
+        const v = llano(cf.nombre.value);
+        filtered = filtered.filter(p => llano(p.nombre) === v);
+      } else {
+        const ids = Buscador.idsQueCoinciden(cf.nombre.value, { incluirInactivos: true, soloNombre: true });
+        filtered = filtered.filter(p => ids.has(p.id));
+      }
     }
 
     if (cf.categoria.values.length > 0) {
@@ -247,13 +242,14 @@ const Productos = (() => {
     filtered = applyNumericCF(filtered, cf.minimo, p => p.stock_minimo || 0);
 
     if (cf.madre.value) {
-      const v = llano(cf.madre.value);
-      filtered = filtered.filter(p => {
-        const madreText = p.producto_madre_id ? (p.madre_nombre || '') : (p.nombre || '');
-        return cf.madre.type === 'igual'
-          ? llano(madreText) === v
-          : llano(madreText).includes(v);
-      });
+      // La "madre" de la fila: la propia si no es hijo de nadie
+      if (cf.madre.type === 'igual') {
+        const v = llano(cf.madre.value);
+        filtered = filtered.filter(p => llano(p.producto_madre_id ? p.madre_nombre : p.nombre) === v);
+      } else {
+        const ids = Buscador.idsQueCoinciden(cf.madre.value, { incluirInactivos: true, soloNombre: true });
+        filtered = filtered.filter(p => ids.has(p.producto_madre_id || p.id));
+      }
     }
 
     if (cf.estado.values.length > 0) {
@@ -1807,12 +1803,8 @@ Deja de venderse en el POS y no vuelve a pedirse.${extra}`)) return;
   const renderSearchDropdown = (q) => {
     const dropdown = getElement('search-dropdown');
     if (!dropdown) return;
-    const llano = window.SGA_Utils.sinTildes;
-    const buscado = llano(q);
-    const results = Buscador.ordenar(state.productos.filter(p =>
-      Buscador.coincide(p.nombre, q) ||
-      llano(p.todos_codigos_barras || p.codigo_barras).includes(buscado)
-    ), q).slice(0, 10);
+    const results = Buscador.porTexto(q, { limite: 10, incluirInactivos: true })
+      .map(p => ({ ...p, codigo_barras: p.codigo }));
 
     if (!results.length) { dropdown.classList.add('hidden'); return; }
 
@@ -2143,19 +2135,15 @@ Deja de venderse en el POS y no vuelve a pedirse.${extra}`)) return;
   const renderAssignMadreDropdown = (q) => {
     const dropdown = getElement('assign-madre-dropdown');
     if (!dropdown) return;
-    const llano = window.SGA_Utils.sinTildes;
-    const buscado = llano(q);
-    const results = Buscador.ordenar(state.productos.filter(p => {
-      if (p.id === assignMadreState.targetProductId) return false;
-      if (assignMadreState.soloMadres && !(p.es_madre === 1 || p.es_madre === '1')) return false;
-      return Buscador.coincide(p.nombre, q) ||
-             llano(p.todos_codigos_barras || p.codigo_barras).includes(buscado);
-    }), q).slice(0, 15);
+    const results = Buscador.porTexto(q, {
+      limite: 15, incluirInactivos: true,
+      excluir: [assignMadreState.targetProductId], soloMadres: assignMadreState.soloMadres,
+    }).map(p => ({ ...p, codigo_barras: p.codigo }));
 
     if (!results.length) { dropdown.classList.add('hidden'); return; }
 
     dropdown.innerHTML = results.map(p => {
-      const esMadre = p.es_madre === 1 || p.es_madre === '1';
+      const esMadre = !!p.es_madre_efectivo;
       return `<div class="assign-madre-item ${esMadre ? 'is-madre' : ''}" data-id="${p.id}" data-nombre="${(p.nombre || '').replace(/"/g, '&quot;')}">
         ${p.nombre || ''}${esMadre ? ' ★' : ''}
         ${p.codigo_barras ? `<span style="font-size:11px;color:#888;margin-left:6px">${p.codigo_barras}</span>` : ''}

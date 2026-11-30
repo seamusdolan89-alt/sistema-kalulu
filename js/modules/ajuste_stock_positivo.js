@@ -11,7 +11,7 @@
  *    devoluciones del POS.
  *  - No valida contra el stock disponible: sumar no depende de lo que haya.
  */
-import Buscador from './buscador_productos.js?v=2';
+import Buscador from './buscador_productos.js?v=3';
 'use strict';
 
 const AjusteStockPositivo = (() => {

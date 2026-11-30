@@ -1,4 +1,4 @@
-import Buscador from './buscador_productos.js?v=2';
+import Buscador from './buscador_productos.js?v=3';
 /**
  * editor-producto.js — Full-page Product Editor
  *
@@ -1700,20 +1700,9 @@ const EditorProducto = (() => {
         if (!q) { resultsDiv.style.display = 'none'; return; }
         const todosChk = ge('ed-buscar-madre-todos');
         const todos = todosChk?.checked;
-        const porNombre = Buscador.condicionNombre('p.nombre', q);
-        const baseQuery = todos
-          ? `SELECT p.id, p.nombre, p.es_madre,
-               (CASE WHEN p.es_madre = 1 OR EXISTS(SELECT 1 FROM productos h WHERE h.producto_madre_id = p.id) THEN 1 ELSE 0 END) AS es_madre_efectivo
-             FROM productos p
-             WHERE p.activo = 1 AND p.id != ? AND ${porNombre.sql}
-             ORDER BY sin_tildes(p.nombre) LIMIT 10`
-          : `SELECT p.id, p.nombre, p.es_madre,
-               1 AS es_madre_efectivo
-             FROM productos p
-             WHERE p.activo = 1 AND p.id != ? AND ${porNombre.sql}
-               AND (p.es_madre = 1 OR EXISTS(SELECT 1 FROM productos h WHERE h.producto_madre_id = p.id))
-             ORDER BY sin_tildes(p.nombre) LIMIT 10`;
-        const resultados = window.SGA_DB.query(baseQuery, [state.productoId, ...porNombre.params]);
+        const resultados = Buscador.porTexto(q, {
+          limite: 10, minimo: 1, excluir: [state.productoId], soloMadres: !todos,
+        });
         if (!resultados.length) {
           resultsDiv.innerHTML = '<div class="ed-search-result-item ed-text-muted">Sin resultados</div>';
           resultsDiv.style.display = '';
@@ -1835,12 +1824,7 @@ const EditorProducto = (() => {
         ).map(r => r.id);
         const excludeIds = new Set([state.productoId, ...currentHijoIds]);
 
-        const porNombreHijo = Buscador.condicionNombre('nombre', q);
-        const productos = window.SGA_DB.query(
-          `SELECT id, nombre, producto_madre_id, es_madre FROM productos
-           WHERE activo = 1 AND ${porNombreHijo.sql} ORDER BY sin_tildes(nombre) LIMIT 15`,
-          porNombreHijo.params
-        ).filter(pr => !excludeIds.has(pr.id));
+        const productos = Buscador.porTexto(q, { limite: 15, minimo: 1, excluir: [...excludeIds] });
 
         if (!productos.length) {
           resultsDiv.innerHTML = '<div class="fam-hijo-result-item ed-text-muted">Sin resultados</div>';

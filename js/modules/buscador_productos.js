@@ -101,104 +101,124 @@ const SGA_Buscador = (() => {
   }
 
   /**
-   * Fragmento SQL para las pantallas con consulta propia (filtros especiales):
-   * todas las palabras de `q` presentes en `columna`, en cualquier orden.
-   * Devuelve { sql, params }.
+   * Fragmento SQL "estan todas las palabras de `q`" sobre una columna que NO es de
+   * productos (ej. el nombre del cliente en devoluciones). Devuelve { sql, params }.
    */
   function condicionNombre(columna, q) {
     return todas(`sin_tildes(${columna})`, palabras(q));
   }
 
-  /** Lo mismo para filtros en memoria. Una busqueda vacia coincide con todo. */
-  function coincide(texto, q) {
-    const llano = window.SGA_Utils.sinTildes(texto);
-    return palabras(q).every(w => llano.includes(w));
-  }
-
   /**
-   * Ordena una lista ya filtrada: nombre igual a lo tipeado, que empieza asi,
-   * que tiene la frase al comienzo de una palabra, que la contiene, y el resto.
-   * Dentro de cada grupo se respeta el orden que traia.
-   */
-  function ordenar(lista, q, nombreDe = x => x.nombre) {
-    const buscada = frase(q);
-    const rango = x => {
-      const n = window.SGA_Utils.sinTildes(nombreDe(x));
-      if (n === buscada) return 0;
-      if (n.startsWith(buscada)) return 1;
-      if ((' ' + n).includes(' ' + buscada)) return 2;
-      return n.includes(buscada) ? 3 : 4;
-    };
-    return lista.map(x => [rango(x), x]).sort((a, b) => a[0] - b[0]).map(p => p[1]);
-  }
-
-  /**
-   * Busqueda por nombre o por codigo, para los dropdowns con autocompletado.
-   * La usan todas las pantallas que buscan productos.
-   *
+   * La regla de busqueda de productos, en un solo lugar:
    * - Nombre: todas las palabras, en cualquier orden y sin distinguir tildes.
    * - Codigo (si se tipeo una sola "palabra"): completo, con las variantes de
    *   ceros; o una parte (3 caracteres o mas) mientras no sea un codigo entero:
    *   un codigo de 12+ digitos desconocido no tiene que traer otro producto.
    *
-   * Devuelve la fila de productos mas `codigo` (principal), `stock` y
-   * `categoria_nombre`.
-   *
-   * @param {{sucursalId?, limite?: number, minimo?: number, excluir?: Array}} opciones
-   *        minimo = caracteres a partir de los cuales busca; excluir = ids que no van.
+   * Arma el SQL sobre `n` (id, nombre normalizado) unido a `productos p`.
    */
-  function porTexto(q, { sucursalId = null, limite = 20, minimo = 2, excluir = [] } = {}) {
+  function criterio(q, { incluirInactivos = false, soloNombre = false } = {}) {
     const texto = String(q ?? '').trim();
-    if (!texto || texto.length < minimo) return [];
-
     const lista = palabras(texto);
-    const buscada = frase(texto);
     const nombre = todas('n.llano', lista);
-    const alComienzo = todas("' ' || n.llano", lista.map(w => ' ' + w));
 
-    const unaPalabra = !/\s/.test(texto);
-    const variantes = unaPalabra ? variantesCodigo(texto) : [];
+    const porCodigoTambien = !soloNombre && !/\s/.test(texto);
+    const variantes = porCodigoTambien ? variantesCodigo(texto) : [];
     const exacto = variantes.length
       ? `EXISTS (SELECT 1 FROM codigos_barras WHERE producto_id = p.id
                    AND codigo IN (${variantes.map(() => '?').join(',')}))`
       : '0';
-    const conParcial = unaPalabra && texto.length >= 3 && !/^[0-9]{12,}$/.test(texto);
+    const conParcial = porCodigoTambien && texto.length >= 3 && !/^[0-9]{12,}$/.test(texto);
     const parcial = conParcial
       ? `EXISTS (SELECT 1 FROM codigos_barras WHERE producto_id = p.id AND codigo ${LIKE})`
       : '0';
-    const pParcial = conParcial ? [`%${escLike(texto)}%`] : [];
+
+    return {
+      lista, nombre, exacto, variantes,
+      // MATERIALIZED: el nombre se normaliza una sola vez por producto.
+      cte: `WITH n AS MATERIALIZED (
+              SELECT id, sin_tildes(nombre) AS llano FROM productos
+              ${incluirInactivos ? '' : 'WHERE activo = 1'}
+            )`,
+      where: `(${nombre.sql} OR ${exacto} OR ${parcial})`,
+      params: [...nombre.params, ...variantes, ...(conParcial ? [`%${escLike(texto)}%`] : [])],
+    };
+  }
+
+  /**
+   * Busqueda por nombre o por codigo, para los dropdowns con autocompletado.
+   * La usan todas las pantallas que buscan productos (ver la regla en `criterio`).
+   *
+   * Devuelve la fila de productos mas `codigo` (principal), `stock`,
+   * `categoria_nombre` y `es_madre_efectivo` (marcado como madre o con hijos).
+   *
+   * @param {{sucursalId?, limite?: number, minimo?: number, excluir?: Array,
+   *          incluirInactivos?: boolean, soloMadres?: boolean}} opciones
+   *        minimo = caracteres a partir de los cuales busca; excluir = ids que no van.
+   */
+  function porTexto(q, { sucursalId = null, limite = 20, minimo = 2, excluir = [],
+                         incluirInactivos = false, soloMadres = false } = {}) {
+    const texto = String(q ?? '').trim();
+    if (!texto || texto.length < minimo) return [];
+
+    const c = criterio(texto, { incluirInactivos });
+    const buscada = frase(texto);
+    const alComienzo = todas("' ' || n.llano", c.lista.map(w => ' ' + w));
+    const esMadre = `(p.es_madre = 1 OR EXISTS (SELECT 1 FROM productos h WHERE h.producto_madre_id = p.id))`;
+    // un id nulo dentro de NOT IN dejaria la lista vacia
+    excluir = excluir.filter(id => id != null);
     const fuera = excluir.length ? `AND p.id NOT IN (${excluir.map(() => '?').join(',')})` : '';
 
-    // MATERIALIZED: el nombre se normaliza una sola vez por producto.
     return db().query(`
-      WITH n AS MATERIALIZED (
-        SELECT id, sin_tildes(nombre) AS llano FROM productos WHERE activo = 1
-      )
+      ${c.cte}
       SELECT p.*,
              (SELECT codigo FROM codigos_barras
                WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) AS codigo,
              (SELECT nombre FROM categorias WHERE id = p.categoria_id) AS categoria_nombre,
+             ${esMadre} AS es_madre_efectivo,
              COALESCE(s.cantidad, 0) AS stock
       FROM n
       JOIN productos p ON p.id = n.id
       LEFT JOIN stock s ON s.producto_id = p.id AND s.sucursal_id = ?
-      WHERE (${nombre.sql} OR ${exacto} OR ${parcial}) ${fuera}
-      ORDER BY CASE WHEN ${exacto} OR n.llano = ? THEN 0
+      WHERE ${c.where} ${fuera} ${soloMadres ? 'AND ' + esMadre : ''}
+      ORDER BY CASE WHEN ${c.exacto} OR n.llano = ? THEN 0
                     WHEN n.llano ${LIKE} THEN 1
                     WHEN ' ' || n.llano ${LIKE} THEN 2
                     WHEN n.llano ${LIKE} THEN 3
                     WHEN ${alComienzo.sql} THEN 4
-                    WHEN ${nombre.sql} THEN 5
+                    WHEN ${c.nombre.sql} THEN 5
                     ELSE 6 END,
                n.llano
       LIMIT ${Number(limite) || 20}
     `, [
       sucursalId,
-      ...nombre.params, ...variantes, ...pParcial, ...excluir,
-      ...variantes, buscada,
+      ...c.params, ...excluir,
+      ...c.variantes, buscada,
       `${escLike(buscada)}%`, `% ${escLike(buscada)}%`, `%${escLike(buscada)}%`,
-      ...alComienzo.params, ...nombre.params,
+      ...alComienzo.params, ...c.nombre.params,
     ]) || [];
+  }
+
+  /**
+   * La misma regla como condicion SQL "`columna` es un producto que coincide con `q`",
+   * para buscar otra cosa a traves de sus productos (ej. ventas en devoluciones).
+   * @param {{incluirInactivos?: boolean, soloNombre?: boolean}} opciones
+   */
+  function condicionProducto(columna, q, opciones) {
+    const c = criterio(q, opciones);
+    return {
+      sql: `${columna} IN (${c.cte} SELECT p.id FROM n JOIN productos p ON p.id = n.id WHERE ${c.where})`,
+      params: c.params,
+    };
+  }
+
+  /**
+   * Ids (Set) de TODOS los productos que coinciden, sin limite: para filtrar una
+   * lista que ya esta en pantalla.
+   */
+  function idsQueCoinciden(q, opciones) {
+    const c = condicionProducto('id', q, opciones);
+    return new Set((db().query(`SELECT id FROM productos WHERE ${c.sql}`, c.params) || []).map(r => r.id));
   }
 
   /**
@@ -341,7 +361,7 @@ const SGA_Buscador = (() => {
   }
 
   return {
-    variantesCodigo, porCodigo, porTexto, condicionNombre, coincide, ordenar,
+    variantesCodigo, porCodigo, porTexto, condicionNombre, condicionProducto, idsQueCoinciden,
     pintarDropdown, attachDropdownKeyboard,
   };
 })();
