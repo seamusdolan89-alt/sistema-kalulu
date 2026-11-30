@@ -245,7 +245,8 @@
       display: none; }
     .modal-backdrop.open { display: flex; }
     .modal-box { background: #fff; border-radius: 10px; padding: 24px 28px;
-      min-width: 320px; max-width: 440px; width: 100%; box-shadow: 0 8px 32px rgba(0,0,0,0.2); }
+      min-width: 320px; max-width: 440px; width: 100%; box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+      box-sizing: border-box; max-height: 90vh; overflow-y: auto; overscroll-behavior: contain; }
     .modal-box h3 { margin: 0 0 16px; font-size: 1em; font-weight: 700; color: #1a1a2e; }
     .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 
