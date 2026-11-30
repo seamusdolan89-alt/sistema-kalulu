@@ -517,17 +517,18 @@ const mod = {
     }
     this._state.searchTimer = setTimeout(() => {
       const like = `%${q.toLowerCase()}%`;
+      const likeNombre = `%${window.SGA_Utils.sinTildes(q)}%`;
       const rows = this._db().query(`
         SELECT p.id, p.nombre, p.precio_venta,
           (SELECT codigo FROM codigos_barras
            WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) AS codigo
         FROM productos p
         WHERE p.activo = 1
-          AND (LOWER(p.nombre) LIKE ?
+          AND (sin_tildes(p.nombre) LIKE ?
                OR EXISTS (SELECT 1 FROM codigos_barras WHERE producto_id = p.id AND codigo LIKE ?))
-        ORDER BY p.nombre
+        ORDER BY sin_tildes(p.nombre)
         LIMIT 20
-      `, [like, like]) || [];
+      `, [likeNombre, like]) || [];
 
       this._state.results = rows;
       this._state.showDrop = true;

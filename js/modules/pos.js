@@ -763,7 +763,7 @@ export const POS = (() => {
     // ── PRODUCT SEARCH ─────────────────────────────────────────────
     const searchProductos = (q) => {
       const like = `%${q}%`;
-      const minusculas = q.toLowerCase();
+      const llano = window.SGA_Utils.sinTildes(q);
       // Primero el nombre IGUAL a lo tipeado, despues los que EMPIEZAN con eso y
       // por ultimo los que solo lo contienen. Con solo `ORDER BY nombre` + LIMIT
       // 12, un producto llamado exactamente "Naranja" no aparecia si habia mas de
@@ -776,13 +776,13 @@ export const POS = (() => {
         FROM productos p
         LEFT JOIN codigos_barras cb ON cb.producto_id = p.id
         LEFT JOIN stock st ON st.producto_id = p.id AND st.sucursal_id = ?
-        WHERE p.activo = 1 AND (p.nombre LIKE ? OR cb.codigo LIKE ?)
-        ORDER BY CASE WHEN LOWER(p.nombre) = ? THEN 0
-                      WHEN LOWER(p.nombre) LIKE ? THEN 1
+        WHERE p.activo = 1 AND (sin_tildes(p.nombre) LIKE ? OR cb.codigo LIKE ?)
+        ORDER BY CASE WHEN sin_tildes(p.nombre) = ? THEN 0
+                      WHEN sin_tildes(p.nombre) LIKE ? THEN 1
                       ELSE 2 END,
-                 p.nombre
+                 sin_tildes(p.nombre)
         LIMIT 12
-      `, [state.currentSucursal.id, like, like, minusculas, minusculas + '%']);
+      `, [state.currentSucursal.id, `%${llano}%`, like, llano, llano + '%']);
     };
 
     // Etiqueta de stock disponible para el dropdown de busqueda.
@@ -2585,6 +2585,7 @@ export const POS = (() => {
     const devSearchVentas = (q, expandido) => {
       if (!q || q.length < 2 || !state.currentSucursal) return [];
       const like = `%${q}%`;
+      const likeNombre = `%${window.SGA_Utils.sinTildes(q)}%`;
       // El buscador dice "codigo de barras" y de verdad acepta uno, asi que
       // tiene que tolerar las mismas diferencias de ceros que el resto del
       // sistema: un EAN-8 puede llegar expandido a EAN-13 y un UPC-A guardado
@@ -2605,13 +2606,13 @@ export const POS = (() => {
           WHERE v.sucursal_id = ? AND v.estado = 'completada'
             ${dateFilter}
             AND (
-              LOWER(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) LIKE LOWER(?)
-              OR LOWER(p.nombre) LIKE LOWER(?)
+              sin_tildes(COALESCE(c.nombre,'') || ' ' || COALESCE(c.apellido,'')) LIKE ?
+              OR sin_tildes(p.nombre) LIKE ?
               OR cb.codigo IN (${codPh})
               OR LOWER(v.id) LIKE LOWER(?)
             )
           ORDER BY v.fecha DESC LIMIT 40
-        `, [state.currentSucursal.id, like, like, ...codVariantes, like]);
+        `, [state.currentSucursal.id, likeNombre, likeNombre, ...codVariantes, like]);
       } catch (e) { console.warn('devSearchVentas:', e); return []; }
     };
 

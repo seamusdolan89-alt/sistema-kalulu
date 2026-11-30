@@ -1287,9 +1287,10 @@ const Ordenes = (() => {
         LEFT JOIN stock st ON st.producto_id = p.id AND st.sucursal_id = ?
         LEFT JOIN codigos_barras cb ON cb.producto_id = p.id
         WHERE p.activo = 1 AND p.id != ?
-          AND (p.nombre LIKE ? OR cb.codigo IN (${vars.map(() => '?').join(',') || "''"}))
+          AND (sin_tildes(p.nombre) LIKE ? OR cb.codigo IN (${vars.map(() => '?').join(',') || "''"}))
+        ORDER BY sin_tildes(p.nombre)
         LIMIT 20
-      `, [ui.user.sucursal_id, productoId, `%${q}%`, ...vars]);
+      `, [ui.user.sucursal_id, productoId, `%${window.SGA_Utils.sinTildes(q)}%`, ...vars]);
 
       results.innerHTML = res.length
         ? res.map(p => `
@@ -1965,13 +1966,14 @@ const Ordenes = (() => {
       FROM productos p
       LEFT JOIN stock st ON st.producto_id = p.id AND st.sucursal_id = ?
       WHERE p.activo = 1
-        AND (p.nombre LIKE ? OR EXISTS (
+        AND (sin_tildes(p.nombre) LIKE ? OR EXISTS (
           SELECT 1 FROM codigos_barras
           WHERE producto_id = p.id
             AND codigo IN (${Buscador.variantesCodigo(q).map(() => '?').join(',') || "''"})
         ))
+      ORDER BY sin_tildes(p.nombre)
       LIMIT 20
-    `, [ui.user.sucursal_id, `%${q}%`, ...Buscador.variantesCodigo(q)]);
+    `, [ui.user.sucursal_id, `%${window.SGA_Utils.sinTildes(q)}%`, ...Buscador.variantesCodigo(q)]);
 
     const resultsHtml = res.length
       ? res.map(p => `

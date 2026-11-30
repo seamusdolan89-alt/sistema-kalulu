@@ -75,7 +75,7 @@ const SGA_Buscador = (() => {
 
   /**
    * Busqueda por nombre o por codigo, para los dropdowns con autocompletado.
-   * El nombre va por LIKE; el codigo se compara contra todas las variantes,
+   * El nombre va por LIKE sin distinguir tildes; el codigo se compara contra todas las variantes,
    * asi que escanear tambien encuentra al producto desde el buscador de texto.
    */
   function porTexto(q, { sucursalId = null, limite = 20 } = {}) {
@@ -84,7 +84,7 @@ const SGA_Buscador = (() => {
 
     const variantes = variantesCodigo(texto);
     const ph = variantes.length ? variantes.map(() => '?').join(',') : "''";
-    const minusculas = texto.toLowerCase();
+    const llano = window.SGA_Utils.sinTildes(texto);
 
     // Orden: primero el nombre IGUAL a lo tipeado, despues los que EMPIEZAN con
     // eso y por ultimo los que solo lo contienen (cada grupo alfabetico). Con
@@ -100,13 +100,13 @@ const SGA_Buscador = (() => {
       LEFT JOIN stock s ON s.producto_id = p.id AND s.sucursal_id = ?
       LEFT JOIN codigos_barras cb ON cb.producto_id = p.id
       WHERE p.activo = 1
-        AND (LOWER(p.nombre) LIKE ? OR cb.codigo IN (${ph}))
-      ORDER BY CASE WHEN LOWER(p.nombre) = ? THEN 0
-                    WHEN LOWER(p.nombre) LIKE ? THEN 1
+        AND (sin_tildes(p.nombre) LIKE ? OR cb.codigo IN (${ph}))
+      ORDER BY CASE WHEN sin_tildes(p.nombre) = ? THEN 0
+                    WHEN sin_tildes(p.nombre) LIKE ? THEN 1
                     ELSE 2 END,
-               p.nombre
+               sin_tildes(p.nombre)
       LIMIT ${Number(limite) || 20}
-    `, [sucursalId, '%' + minusculas + '%', ...variantes, minusculas, minusculas + '%']) || [];
+    `, [sucursalId, '%' + llano + '%', ...variantes, llano, llano + '%']) || [];
   }
 
   /**

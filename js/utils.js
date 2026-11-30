@@ -56,6 +56,19 @@
    * @param {string} locale
    * @returns {string}
    */
+  /**
+   * Texto para comparar en un buscador: minusculas y sin tildes ni dieresis, para
+   * que "vivere" encuentre "Vívere" y al reves. La ñ se respeta (es otra letra).
+   * En SQL es la funcion sin_tildes(columna), registrada en db.js.
+   */
+  function sinTildes(texto) {
+    return String(texto ?? '')
+      .normalize('NFD')
+      .replace(/(?<![nN])\u0303|[\u0300-\u0302\u0304-\u036f]/g, '')
+      .normalize('NFC')
+      .toLowerCase();
+  }
+
   function formatCurrency(value, currency = 'ARS', locale = 'es-AR') {
     return new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -412,6 +425,7 @@
     generateUUID,
     formatISODate,
     formatDisplayDate,
+    sinTildes,
     formatCurrency,
     formatNumber,
     parseCurrency,
