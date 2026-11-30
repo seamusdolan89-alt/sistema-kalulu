@@ -1513,9 +1513,9 @@ const ComprasV2 = (() => {
         ? db().query(
             `SELECT * FROM productos
              WHERE activo = 1 AND (proveedor_principal_id = ? OR proveedor_alternativo_id = ?)
-               AND nombre LIKE ?
+               AND sin_tildes(nombre) LIKE ?
              LIMIT 1`,
-            [proveedorId, proveedorId, `%${pista}%`]
+            [proveedorId, proveedorId, `%${window.SGA_Utils.sinTildes(pista)}%`]
           )
         : [];
       if (candidatos[0]) producto = candidatos[0];
@@ -1974,17 +1974,16 @@ const ComprasV2 = (() => {
       lpHighlight = -1;
       if (q.length < 2) { lpDd.style.display = 'none'; lpResults = []; return; }
       // Search by name (LIKE) or any barcode (exact), including aliases
-      const like = `%${q}%`;
       lpResults = db().query(`
         SELECT p.id, p.nombre, p.costo, p.iva, p.unidad_compra, p.unidades_por_paquete_compra,
                (SELECT codigo FROM codigos_barras WHERE producto_id=p.id AND es_principal=1 LIMIT 1) AS barcode
         FROM productos p
         WHERE p.activo = 1 AND (
-          p.nombre LIKE ?
+          sin_tildes(p.nombre) LIKE ?
           OR EXISTS (SELECT 1 FROM codigos_barras WHERE producto_id=p.id AND codigo=?)
         )
-        GROUP BY p.id LIMIT 15
-      `, [like, q]);
+        GROUP BY p.id ORDER BY sin_tildes(p.nombre) LIMIT 15
+      `, [`%${window.SGA_Utils.sinTildes(q)}%`, q]);
       if (!lpResults.length) { lpDd.style.display = 'none'; return; }
       lpDd.innerHTML = lpResults.map((r, i) => `
         <div class="cv2-dd-item" data-i="${i}">

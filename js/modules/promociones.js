@@ -53,9 +53,9 @@ export default {
           (SELECT codigo FROM codigos_barras WHERE producto_id = p.id AND es_principal = 1 LIMIT 1) as codigo
         FROM productos p
         LEFT JOIN codigos_barras cb ON cb.producto_id = p.id
-        WHERE p.activo = 1 AND (p.nombre LIKE ? OR cb.codigo LIKE ?)
-        ORDER BY p.nombre LIMIT 12
-      `, [like, like]);
+        WHERE p.activo = 1 AND (sin_tildes(p.nombre) LIKE ? OR cb.codigo LIKE ?)
+        ORDER BY sin_tildes(p.nombre) LIMIT 12
+      `, [`%${window.SGA_Utils.sinTildes(q)}%`, like]);
     };
 
     const savePromocion = (data, items) => {

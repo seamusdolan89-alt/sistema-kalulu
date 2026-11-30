@@ -84,6 +84,18 @@
     }
   }
 
+  // Funciones SQL propias. sql.js las pierde en cada database.export() (cierra y reabre la base),
+  // asi que se vuelven a registrar al abrir una base y despues de cada export.
+  function registrarFunciones() {
+    database.create_function('sin_tildes', texto => window.SGA_Utils.sinTildes(texto));
+  }
+
+  function exportarBytes() {
+    const data = database.export();
+    registrarFunciones();
+    return data;
+  }
+
   /**
    * Load database from storage
    */
@@ -140,7 +152,7 @@
 
     saveInProgress = (async () => {
       try {
-        const data = database.export();
+        const data = exportarBytes();
 
         if (db.usingOPFS && fileHandle) {
           const writable = await fileHandle.createWritable();
@@ -302,6 +314,7 @@
       
       // Load or create database
       await loadDatabase();
+      registrarFunciones();
       
       // Create tables
       await createTables();
@@ -2492,7 +2505,7 @@
 
   async function exportarBackup() {
     if (!database) throw new Error('Base de datos no inicializada');
-    const data = database.export();
+    const data = exportarBytes();
     const blob = new Blob([data], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2510,6 +2523,7 @@
         try {
           const bytes = new Uint8Array(e.target.result);
           database = new SQL.Database(bytes);
+          registrarFunciones();
           await saveDatabase();
           resolve();
         } catch (err) {

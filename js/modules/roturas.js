@@ -24,12 +24,12 @@ const Roturas = (() => {
              COALESCE(s.cantidad, 0) AS stock
       FROM productos p
       LEFT JOIN stock s ON s.producto_id = p.id AND s.sucursal_id = ?
-      WHERE p.activo = 1 AND (p.nombre LIKE ? OR EXISTS (
+      WHERE p.activo = 1 AND (sin_tildes(p.nombre) LIKE ? OR EXISTS (
         SELECT 1 FROM codigos_barras WHERE producto_id = p.id AND codigo = ?
       ))
-      ORDER BY p.nombre
+      ORDER BY sin_tildes(p.nombre)
       LIMIT 20
-    `, [sucursalId, `%${q}%`, q]);
+    `, [sucursalId, `%${window.SGA_Utils.sinTildes(q)}%`, q]);
   }
 
   // Motor unico (buscador_productos.js): tolera las diferencias de ceros a la

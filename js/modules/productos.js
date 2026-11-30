@@ -190,11 +190,12 @@ const Productos = (() => {
     // Lysoform con 3 códigos distintos) no aparecía si se buscaba por uno
     // de los secundarios, aunque el buscador del carrito del POS sí lo
     // encontraba (ese usa codigos_barras sin filtrar por es_principal).
-    const q = state.filters.query.trim().toLowerCase();
+    const llano = window.SGA_Utils.sinTildes;
+    const q = llano(state.filters.query.trim());
     if (q) {
       filtered = filtered.filter(p =>
-        (p.nombre || '').toLowerCase().includes(q) ||
-        (p.todos_codigos_barras || p.codigo_barras || '').toLowerCase().includes(q)
+        llano(p.nombre).includes(q) ||
+        llano(p.todos_codigos_barras || p.codigo_barras).includes(q)
       );
     }
 
@@ -211,11 +212,11 @@ const Productos = (() => {
     }
 
     if (cf.nombre.value) {
-      const v = cf.nombre.value.toLowerCase();
+      const v = llano(cf.nombre.value);
       filtered = filtered.filter(p =>
         cf.nombre.type === 'igual'
-          ? (p.nombre || '').toLowerCase() === v
-          : (p.nombre || '').toLowerCase().includes(v)
+          ? llano(p.nombre) === v
+          : llano(p.nombre).includes(v)
       );
     }
 
@@ -245,12 +246,12 @@ const Productos = (() => {
     filtered = applyNumericCF(filtered, cf.minimo, p => p.stock_minimo || 0);
 
     if (cf.madre.value) {
-      const v = cf.madre.value.toLowerCase();
+      const v = llano(cf.madre.value);
       filtered = filtered.filter(p => {
         const madreText = p.producto_madre_id ? (p.madre_nombre || '') : (p.nombre || '');
         return cf.madre.type === 'igual'
-          ? madreText.toLowerCase() === v
-          : madreText.toLowerCase().includes(v);
+          ? llano(madreText) === v
+          : llano(madreText).includes(v);
       });
     }
 
@@ -1805,10 +1806,11 @@ Deja de venderse en el POS y no vuelve a pedirse.${extra}`)) return;
   const renderSearchDropdown = (q) => {
     const dropdown = getElement('search-dropdown');
     if (!dropdown) return;
-    const lower = q.toLowerCase();
+    const llano = window.SGA_Utils.sinTildes;
+    const buscado = llano(q);
     const results = state.productos.filter(p =>
-      (p.nombre || '').toLowerCase().includes(lower) ||
-      (p.todos_codigos_barras || p.codigo_barras || '').toLowerCase().includes(lower)
+      llano(p.nombre).includes(buscado) ||
+      llano(p.todos_codigos_barras || p.codigo_barras).includes(buscado)
     ).slice(0, 10);
 
     if (!results.length) { dropdown.classList.add('hidden'); return; }
@@ -2140,12 +2142,13 @@ Deja de venderse en el POS y no vuelve a pedirse.${extra}`)) return;
   const renderAssignMadreDropdown = (q) => {
     const dropdown = getElement('assign-madre-dropdown');
     if (!dropdown) return;
-    const lower = q.toLowerCase();
+    const llano = window.SGA_Utils.sinTildes;
+    const buscado = llano(q);
     const results = state.productos.filter(p => {
       if (p.id === assignMadreState.targetProductId) return false;
       if (assignMadreState.soloMadres && !(p.es_madre === 1 || p.es_madre === '1')) return false;
-      return (p.nombre || '').toLowerCase().includes(lower) ||
-             (p.todos_codigos_barras || p.codigo_barras || '').toLowerCase().includes(lower);
+      return llano(p.nombre).includes(buscado) ||
+             llano(p.todos_codigos_barras || p.codigo_barras).includes(buscado);
     }).slice(0, 15);
 
     if (!results.length) { dropdown.classList.add('hidden'); return; }

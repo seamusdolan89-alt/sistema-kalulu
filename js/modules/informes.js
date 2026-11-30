@@ -2436,18 +2436,18 @@ const Informes = (() => {
   // el nombre de un miembro, no en el de la referencia.
   const grupoCoincide = (g, needle) => {
     if (!needle) return true;
-    const en = (s) => (s || '').toLowerCase().includes(needle);
+    const en = (s) => window.SGA_Utils.sinTildes(s).includes(needle);
     return en(g.ref_nombre) || en(g.ref_codigo) || g.miembros.some(m => en(m.nombre) || en(m.codigo));
   };
 
   function renderGruposSustitutos(grupos) {
-    const needle = (state.sustFiltroTexto || '').trim().toLowerCase();
+    const needle = window.SGA_Utils.sinTildes((state.sustFiltroTexto || '').trim());
     const gruposFiltrados = needle ? grupos.filter(g => grupoCoincide(g, needle)) : grupos;
     const totMiembros = gruposFiltrados.reduce((s, g) => s + g.miembros.length, 0);
     const conProblema = gruposFiltrados.filter(g => g.anomalia).length;
     let sinGrupo = state.sustMostrarSinGrupo ? queryProductosSinGrupo() : null;
     if (sinGrupo && needle) {
-      sinGrupo = sinGrupo.filter(r => (r.nombre || '').toLowerCase().includes(needle) || (r.codigo || '').toLowerCase().includes(needle));
+      sinGrupo = sinGrupo.filter(r => window.SGA_Utils.sinTildes(r.nombre).includes(needle) || window.SGA_Utils.sinTildes(r.codigo).includes(needle));
     }
     return `
       <div class="inf-report-header">
