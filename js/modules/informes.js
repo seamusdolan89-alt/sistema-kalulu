@@ -4,7 +4,7 @@
 
 import GruposSustitutos from './grupos_sustitutos.js';
 import { analizarQuiebres, cierresDeDias, inicioHistorial, leerMovimiento } from './quiebres.js';
-import Buscador from './buscador_productos.js?v=2';
+import Buscador from './buscador_productos.js?v=3';
 // Import estatico (no window.SGA_Familia), igual que compras_v2.js/editor-producto.js/
 // operaciones_stock.js: el wizard de familia se abre tambien desde "Precios y Etiquetas".
 import Familia from './familia.js';
@@ -2378,7 +2378,7 @@ const Informes = (() => {
         });
       }
       const g = grupos.get(r.ref_id);
-      g.miembros.push({ nombre: r.miembro_nombre, codigo: r.miembro_codigo, stock: r.miembro_stock, activo: r.miembro_activo });
+      g.miembros.push({ id: r.miembro_id, nombre: r.miembro_nombre, codigo: r.miembro_codigo, stock: r.miembro_stock, activo: r.miembro_activo });
       g.stock_total += (r.miembro_stock || 0);
       // La orden de compra le pide a la referencia y descarta el grupo si esta inactiva.
       if (g.ref_inactiva) g.anomalia = true;
@@ -2434,21 +2434,17 @@ const Informes = (() => {
   // Coincide si el texto aparece en el nombre/código de la referencia o de CUALQUIER
   // miembro — buscar "arroz" tiene que encontrar el grupo aunque "arroz" solo esté en
   // el nombre de un miembro, no en el de la referencia.
-  const grupoCoincide = (g, needle) => {
-    if (!needle) return true;
-    const en = (s) => Buscador.coincide(s, needle);
-    return en(g.ref_nombre) || en(g.ref_codigo) || g.miembros.some(m => en(m.nombre) || en(m.codigo));
-  };
+  const grupoCoincide = (g, ids) => ids.has(g.ref_id) || g.miembros.some(m => ids.has(m.id));
 
   function renderGruposSustitutos(grupos) {
-    const needle = window.SGA_Utils.sinTildes((state.sustFiltroTexto || '').trim());
-    const gruposFiltrados = needle ? grupos.filter(g => grupoCoincide(g, needle)) : grupos;
+    const needle = (state.sustFiltroTexto || '').trim();
+    // Motor único: null = sin filtro
+    const ids = needle ? Buscador.idsQueCoinciden(needle, { incluirInactivos: true }) : null;
+    const gruposFiltrados = ids ? grupos.filter(g => grupoCoincide(g, ids)) : grupos;
     const totMiembros = gruposFiltrados.reduce((s, g) => s + g.miembros.length, 0);
     const conProblema = gruposFiltrados.filter(g => g.anomalia).length;
     let sinGrupo = state.sustMostrarSinGrupo ? queryProductosSinGrupo() : null;
-    if (sinGrupo && needle) {
-      sinGrupo = sinGrupo.filter(r => Buscador.coincide(r.nombre, needle) || Buscador.coincide(r.codigo, needle));
-    }
+    if (sinGrupo && ids) sinGrupo = sinGrupo.filter(r => ids.has(r.id));
     return `
       <div class="inf-report-header">
         <div class="inf-report-title">

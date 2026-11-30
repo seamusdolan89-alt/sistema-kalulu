@@ -1,5 +1,5 @@
 
-import Buscador from './buscador_productos.js?v=2';
+import Buscador from './buscador_productos.js?v=3';
 'use strict';
 
 const Vencimientos = (() => {

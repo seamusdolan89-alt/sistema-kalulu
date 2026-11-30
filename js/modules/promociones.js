@@ -1,4 +1,4 @@
-import Buscador from './buscador_productos.js?v=2';
+import Buscador from './buscador_productos.js?v=3';
 /**
  * promociones.js — Módulo de Promociones y Combos
  */

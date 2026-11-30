@@ -4,7 +4,7 @@
  * Flujo: borrador → revisada → confirmada → enviada → recibiendo → recibida_parcial → cerrada
  */
 
-import Buscador from './buscador_productos.js?v=2';
+import Buscador from './buscador_productos.js?v=3';
 import GruposSustitutos from './grupos_sustitutos.js';
 import { crearCalculadorSinStock, inicioUltimosDias } from './quiebres.js';
 // REGLA: los grupos de sustitutos (tabla producto_sustitutos) se leen y se escriben SOLO por el

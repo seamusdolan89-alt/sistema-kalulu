@@ -24,7 +24,7 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
 sys.path.insert(0, os.path.dirname(__file__))
 
 from playwright.sync_api import sync_playwright
-from helpers import BASE_URL, block_firebase, enable_dev_mode, login_via_seed
+from helpers import BASE_URL, abrir_caja_si_hace_falta, block_firebase, enable_dev_mode, login_via_seed
 
 RAIZ = os.path.join(os.path.dirname(__file__), "..", "..")
 NOMBRES = ["Vivere Suavizante Clasico", "Vívere Suavizante Aromas", "VÍVERE Súavizante Mayúsculas"]
@@ -48,7 +48,8 @@ def control_estatico():
     malos = [r"(?<!sin_tildes\()\b(p\.)?nombre\s+LIKE", r"LOWER\(p?\.?nombre\)\s+LIKE",
              r"\bnombre\s*\|\|\s*''\)\.toLowerCase\(\)\.includes",
              # fuera del motor nadie arma su propia comparación de frase entera
-             r"sin_tildes\((p\.)?nombre\)\s+LIKE", r"llano\(p\.nombre\)\.includes"]
+             r"sin_tildes\((p\.)?nombre\)\s+LIKE", r"llano\(p\.nombre\)\.includes",
+             r"condicionNombre\(\s*'(p\.)?nombre'"]
     permitidos = {"clientes.js", "pos.js:clientes"}
     hallazgos = []
     for path in glob.glob(os.path.join(RAIZ, "js", "modules", "*.js")):
@@ -140,6 +141,115 @@ def reglas_del_motor(page, motor):
     print(f"OK - orden, códigos, unidades y comodines ({ms:.0f} ms por búsqueda con 5000 productos)")
 
 
+def filas_visibles(page, esperados, que):
+    try:
+        page.wait_for_function(
+            """(ns) => { const t = document.querySelector('#productos-tbody').textContent.toLowerCase();
+                 const todos = ['vivere suavizante clasico', 'vívere suavizante aromas', 'vívere súavizante mayúsculas', 'producto base'];
+                 return todos.every(n => t.includes(n) === ns.includes(n)); }""",
+            arg=[n.lower() for n in esperados], timeout=4000)
+    except Exception:
+        raise AssertionError(f"{que}: {page.locator('#productos-tbody').inner_text()[:600]}")
+    print(f"OK - {que}")
+
+
+def filtro_columna(page, columna, texto):
+    page.locator(f".col-filter-icon[data-col='{columna}']").click()
+    page.locator("input[name='cft-type'][value='contiene']").check()
+    page.locator("#cft-text").fill(texto)
+    page.locator("#cft-apply").click()
+
+
+def pantallas_con_filtros(page):
+    """Madre/hijo, lista de Productos y filtro de grupos: la misma regla."""
+    page.evaluate("""() => {
+      const db = window.SGA_DB, now = new Date().toISOString(), u = window.SGA_Auth.getCurrentUser();
+      db.run(`UPDATE productos SET es_madre = 1 WHERE id = 'viv-0'`);
+      db.run(`UPDATE productos SET producto_madre_id = 'viv-0' WHERE id = 'base'`);
+      window.SGA_GruposSustitutos.agruparConReferencia(['viv-0', 'viv-1'], 'viv-0');
+      // en las listas también tienen que aparecer los inactivos
+      db.run(`UPDATE productos SET activo = 0 WHERE id = 'viv-2'`);
+    }""")
+
+    # Lista de Productos: barra principal y filtros de columna (incluye inactivos)
+    ir(page, "inicio", "body")
+    ir(page, "productos", "#search-productos")
+    for q in ["suav vivere", "SÚAVIZANTE vívere"]:
+        page.locator("#search-productos").fill(q)
+        filas_visibles(page, NOMBRES, f"Lista de Productos: {q!r}")
+    page.locator("#search-productos").fill("")
+    page.keyboard.press("Escape")
+    ir(page, "inicio", "body")
+    ir(page, "productos", "#search-productos")
+    filtro_columna(page, "nombre", "aromas vivere")
+    filas_visibles(page, [NOMBRES[1]], "Lista de Productos: filtro de la columna Nombre")
+    filtro_columna(page, "nombre", "")
+    filtro_columna(page, "madre", "clasico vivere")
+    filas_visibles(page, [NOMBRES[0], "Producto base"], "Lista de Productos: filtro de la columna Madre")
+    filtro_columna(page, "madre", "")
+
+    # Editor: asignar madre (solo madres / todos) y agregar hijo. viv-2 está inactivo.
+    page.evaluate("() => window.SGA_DB.run(`UPDATE productos SET activo = 1 WHERE id = 'viv-2'`)")
+    page.evaluate("() => window.SGA_DB.run(`UPDATE productos SET producto_madre_id = NULL WHERE id = 'base'`)")
+    ir(page, "editor-producto/base", ".editor-nav-link[data-section='familia']")
+    page.locator(".editor-nav-link[data-section='familia']").click()
+    page.locator("#ed-buscar-madre-input").wait_for(state="attached")
+    escribir(page, "#ed-buscar-madre-input", "suav vivere")
+    caja = page.locator("#ed-buscar-madre-results")
+    assert caja.locator("[data-id]").evaluate_all("els => els.map(e => e.dataset.id)") == ["viv-0"], caja.inner_text()
+    page.evaluate("""() => { const c = document.querySelector('#ed-buscar-madre-todos'); c.checked = true;
+                             c.dispatchEvent(new Event('change', { bubbles: true })); }""")
+    probar(page, "Editor: asignar madre", "#ed-buscar-madre-input", "#ed-buscar-madre-results")
+    page.evaluate("() => document.querySelector('#ed-btn-agregar-hijo').click()")
+    probar(page, "Editor: agregar hijo", "#fam-buscar-hijo", "#fam-hijo-results")
+    page.locator("#fam-btn-cancel").click()
+
+    # Informes: filtro de grupos de sustitutos
+    ir(page, "informes", "#inf-sel-reporte")
+    page.locator("#inf-sel-reporte").select_option(label="Grupos de Sustitutos")
+    page.locator("#inf-btn-generar").click()
+    page.locator("#inf-sust-filtro").wait_for()
+    for q, hay in [("aromas vivere", True), ("vívere CLASICO", True), ("vivere inexistente", False)]:
+        page.locator("#inf-sust-filtro").fill(q)
+        page.wait_for_timeout(300)
+        vacio = page.locator(".inf-empty", has_text="No hay grupos que coincidan").count()
+        assert (vacio == 0) == hay, (q, vacio)
+    print("OK - Informes: filtro de grupos")
+
+
+def devoluciones(browser):
+    """En el POS: encuentra la venta por sus productos, aunque hoy estén dados de baja."""
+    context = browser.new_context(viewport={"width": 1500, "height": 950})
+    context.route("**/*", block_firebase)
+    enable_dev_mode(context)
+    page = context.new_page()
+    errores = []
+    page.on("pageerror", lambda e: errores.append(str(e)))
+    login_via_seed(page, admin_pos=False)
+    page.evaluate(SEMBRAR, NOMBRES)
+    page.evaluate("""() => {
+      const db = window.SGA_DB, now = new Date().toISOString(), u = window.SGA_Auth.getCurrentUser();
+      db.run(`UPDATE productos SET activo = 0 WHERE id = 'viv-2'`);
+      db.run(`INSERT INTO ventas (id, sucursal_id, usuario_id, fecha, total, estado, sync_status, updated_at)
+              VALUES ('venta-vieja', ?, ?, ?, 20, 'completada', 'pending', ?)`, [u.sucursal_id || '1', u.id, now, now]);
+      db.run(`INSERT INTO venta_items (id, venta_id, producto_id, cantidad, precio_unitario, subtotal)
+              VALUES ('vi-1', 'venta-vieja', 'viv-2', 1, 20, 20)`);
+    }""")
+    page.evaluate("() => { window.location.hash = 'pos' }")
+    page.wait_for_load_state("networkidle")
+    abrir_caja_si_hace_falta(page)
+    page.locator("#btn-devolucion-header").click()
+    page.locator("#dev-search-input").wait_for()
+    for q, filas in [("mayusculas vivere", 1), ("SUAVIZANTE súav", 1), ("aromas vivere", 0)]:
+        page.locator("#dev-search-input").fill(q)
+        page.locator("#btn-dev-buscar").click()
+        page.wait_for_timeout(300)
+        assert page.locator(".dev-venta-row").count() == filas, (q, page.locator("#dev-results").inner_text())
+    assert not errores, errores
+    context.close()
+    print("OK - Devoluciones: busca ventas por producto")
+
+
 def main():
     control_estatico()
     with sync_playwright() as p:
@@ -203,7 +313,10 @@ def main():
         ir(page, "ordenes", "#ord-agregar-search")
         probar(page, "Órdenes: agregar producto", "#ord-agregar-search", "#ord-agregar-results")
 
+        pantallas_con_filtros(page)
+
         assert not errores, errores
+        devoluciones(browser)
         browser.close()
     print("\nTODO OK — test_buscadores_sin_tildes")
 
