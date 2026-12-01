@@ -260,6 +260,7 @@ const Ordenes = (() => {
       SELECT oi.*,
              pr.nombre AS producto_nombre,
              pr.unidad_medida,
+             pr.costo AS prod_costo,
              pr.pedido_unidad AS prod_pedido_unidad,
              pr.pedido_unidades_por_paquete AS prod_pedido_upp,
              (SELECT codigo FROM codigos_barras
@@ -1287,7 +1288,8 @@ const Ordenes = (() => {
       results.innerHTML = res.length
         ? res.map(p => `
             <div class="ord-search-result" data-sust-pick="${esc(p.id)}" data-nom="${esc(p.nombre)}">
-              <span style="font-weight:600">${esc(p.nombre)}</span>
+              <span style="font-weight:600">${esc(p.nombre)}${GruposSustitutos.referenciaRealDe(p.id) === p.id
+                ? ' <span style="font-size:10px;font-weight:700;background:#e0ecff;color:#1d4ed8;border-radius:4px;padding:1px 6px;margin-left:4px">REF</span>' : ''}</span>
               <span style="color:#607080;font-size:11px">Stock: ${fmtN(p.stock)}</span>
             </div>`).join('')
         : '<p style="color:#8090a0;padding:8px 0">Sin resultados.</p>';
@@ -1515,6 +1517,9 @@ const Ordenes = (() => {
     const cont = ge('ord-action-btns');
     const btns = [];
 
+    btns.push(`<button class="ord-btn-action" id="ord-btn-costo"
+      title="Suma costo guardado × cantidad pedida de cada producto (sirve para el pedido mínimo del proveedor)">💲 Calcular costo del pedido</button>`);
+
     if (editable) {
       btns.push(`<button class="ord-btn-action ord-btn-save" id="ord-btn-guardar">✓ Guardar borrador</button>`);
     }
@@ -1534,6 +1539,8 @@ const Ordenes = (() => {
     }
 
     cont.innerHTML = btns.join('');
+
+    ge('ord-btn-costo')?.addEventListener('click', () => mostrarCostoPedido(orden));
 
     ge('ord-btn-guardar')?.addEventListener('click', () => {
       showToast('Orden guardada');
@@ -1565,6 +1572,80 @@ const Ordenes = (() => {
 
     ge('ord-btn-exportar')?.addEventListener('click', () => exportarImagen(orden));
     ge('ord-btn-exportar-pdf')?.addEventListener('click', () => exportarPDF(orden));
+  }
+
+  // ── COSTO DEL PEDIDO ─────────────────────────────────────────────────────────
+
+  /**
+   * Costo de una línea: costo guardado del producto × lo que se pide. Si se pide por pack,
+   * display, bulto o bolsa se multiplica por las unidades por paquete del producto; si falta
+   * ese dato la línea cuenta como 1 unidad y se marca para que se vea.
+   */
+  function costoLineaPedido(it) {
+    const cant = Number(it.cantidad_final != null ? it.cantidad_final : it.cantidad_sugerida) || 0;
+    if (!it.producto_id) return { cant, costo: null, motivo: 'no está en el catálogo' };
+    const unitario = Number(it.prod_costo) || 0;
+    if (unitario <= 0) return { cant, costo: null, motivo: 'sin costo guardado' };
+    const unidad = it.unidad_pedida || it.prod_pedido_unidad || 'unidad';
+    const porPaquete = !['unidad', 'kg'].includes(unidad);
+    const upp = Number(it.prod_pedido_upp) || 0;
+    const factor = porPaquete && upp > 0 ? upp : 1;
+    return {
+      cant, unitario, factor, unidad,
+      costo: cant * factor * unitario,
+      aviso: porPaquete && !(upp > 0) ? 'sin unidades por paquete: se contó como unidades' : '',
+    };
+  }
+
+  function mostrarCostoPedido(orden) {
+    const lineas = orden.items
+      .map(it => ({ it, ...costoLineaPedido(it) }))
+      .filter(l => l.cant > 0);
+    const total = lineas.reduce((s, l) => s + (l.costo || 0), 0);
+    const sinCosto = lineas.filter(l => l.costo == null);
+
+    document.getElementById('ord-costo-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'ord-costo-overlay';
+    overlay.className = 'ord-overlay';
+    overlay.style.display = 'flex';
+    overlay.innerHTML = `
+      <div class="ord-editcant-box" style="max-width:640px;width:95%">
+        <div class="ord-overlay-header">
+          <span>Costo del pedido</span>
+          <button class="ord-overlay-close" id="ord-costo-close" aria-label="Cerrar" title="Cerrar">×</button>
+        </div>
+        <div class="ord-editcant-body" style="max-height:60vh;overflow-y:auto">
+          <div style="font-size:1.6em;font-weight:700" id="ord-costo-total">${fmt$(total)}</div>
+          <div style="color:#607080;font-size:12px;margin-bottom:10px">
+            ${lineas.length} producto${lineas.length === 1 ? '' : 's'} con cantidad · a costo guardado, sin IVA ni descuentos
+          </div>
+          ${sinCosto.length ? `<div style="background:#fff7e0;border:1px solid #f0d78a;border-radius:6px;padding:8px;margin-bottom:10px;font-size:13px">
+            ⚠ ${sinCosto.length} producto${sinCosto.length === 1 ? '' : 's'} no suma${sinCosto.length === 1 ? '' : 'n'} (${[...new Set(sinCosto.map(l => l.motivo))].join(' / ')}): el total real es mayor.</div>` : ''}
+          <table class="inf-table" style="width:100%;font-size:13px">
+            <thead><tr><th style="text-align:left">Producto</th><th class="num">Cant.</th><th class="num">Costo</th><th class="num">Subtotal</th></tr></thead>
+            <tbody>
+              ${lineas.map(l => `<tr>
+                <td>${nombreItem(l.it)}${l.aviso ? `<div style="color:#b45309;font-size:11px">${esc(l.aviso)}</div>` : ''}</td>
+                <td class="num">${fmtN(l.cant)}${l.factor > 1 ? ` × ${fmtN(l.factor)}` : ''}</td>
+                <td class="num">${l.costo == null ? '—' : fmt$(l.unitario)}</td>
+                <td class="num">${l.costo == null ? `<span style="color:#b45309">${esc(l.motivo)}</span>` : fmt$(l.costo)}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="ord-overlay-footer">
+          <button class="ord-btn-action ord-btn-confirmar" id="ord-costo-ok">Cerrar</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cerrar(); } };
+    const cerrar = () => { document.removeEventListener('keydown', onKey, true); overlay.remove(); };
+    document.addEventListener('keydown', onKey, true);
+    overlay.querySelector('#ord-costo-close').onclick = cerrar;
+    overlay.querySelector('#ord-costo-ok').onclick = cerrar;
+    overlay.addEventListener('mousedown', e => { if (e.target === overlay) cerrar(); });
+    overlay.querySelector('#ord-costo-ok').focus();
   }
 
   // ── EXPORTAR IMAGEN / PDF ────────────────────────────────────────────────────
