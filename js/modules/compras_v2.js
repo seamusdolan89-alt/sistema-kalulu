@@ -5,7 +5,7 @@
 // abierta desde antes del deploy tuviera el codigo nuevo con el bootstrap
 // viejo, y el wizard no se abriera nunca sin decir nada.
 import Familia from './familia.js';
-import Buscador from './buscador_productos.js?v=3';
+import Buscador from './buscador_productos.js?v=4';
 import GruposSustitutos from './grupos_sustitutos.js';
 
 const ComprasV2 = (() => {

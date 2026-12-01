@@ -10,7 +10,7 @@
  * Compras integration: if localStorage has 'etiquetas_pending' (JSON array of
  * { id, nombre, precio_venta, codigo, cantidad }), those items are pre-loaded.
  */
-import Buscador from './buscador_productos.js?v=3';
+import Buscador from './buscador_productos.js?v=4';
 // Tamano/modelo de etiqueta configurable por equipo (pantalla Configuracion de impresion).
 import Impresion from './impresion.js';
 

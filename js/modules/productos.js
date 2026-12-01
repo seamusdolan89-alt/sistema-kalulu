@@ -1,4 +1,4 @@
-﻿import Buscador from './buscador_productos.js?v=3';
+﻿import Buscador from './buscador_productos.js?v=4';
 import GruposSustitutos from './grupos_sustitutos.js';
 // REGLA: los grupos de sustitutos (tabla producto_sustitutos) se leen y se escriben SOLO por el
 // motor (grupos_sustitutos.js): stockDelGrupo, miembrosDe, referenciaRealDe, agruparConReferencia,

@@ -149,6 +149,10 @@ def main():
         assert asignar.is_visible()
         page.fill("#sa-buscar", "EG Grupo Uno Referencia")
         page.wait_for_timeout(300)
+        # la referencia del grupo se distingue a simple vista (negrita + etiqueta REF)
+        primero = page.locator("#sa-dd .sri").first
+        assert "REF" in primero.inner_text(), primero.inner_text()
+        assert primero.locator(".sri-nombre").evaluate("e => getComputedStyle(e).fontWeight") in ("700", "bold")
         page.locator("#sa-dd .sri").first.click()
         page.wait_for_timeout(400)
         assert not page.locator("#inf-sust-asignar").count(), "El modal deberia cerrarse solo"

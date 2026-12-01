@@ -234,10 +234,12 @@ const SGA_Buscador = (() => {
    * @param {HTMLElement} dd        contenedor del dropdown
    * @param {Array}       resultados
    * @param {Function}    alElegir  que hacer con el producto elegido
+   * @param {{importe?: Function, esReferencia?: Function}} opciones  esReferencia(p) marca el
+   *        producto con negrita y una etiqueta "REF" (referencia de un grupo de sustitutos).
    * @param {{importe?: Function}} opciones  importe a mostrar a la derecha;
    *        por defecto el costo (compras muestra el precio de venta).
    */
-  function pintarDropdown(dd, resultados, alElegir, { importe } = {}) {
+  function pintarDropdown(dd, resultados, alElegir, { importe, esReferencia } = {}) {
     if (!dd) return;
     if (!resultados || !resultados.length) { dd.style.display = 'none'; return; }
 
@@ -253,7 +255,8 @@ const SGA_Buscador = (() => {
       return `
         <div class="sri" data-id="${esc(p.id)}">
           <div class="sri-left">
-            <div class="sri-nombre">${esc(p.nombre)}</div>
+            <div class="sri-nombre"${esReferencia && esReferencia(p) ? ' style="font-weight:700"' : ''}>${esc(p.nombre)}${esReferencia && esReferencia(p)
+              ? ' <span style="font-size:10px;font-weight:700;background:#e0ecff;color:#1d4ed8;border-radius:4px;padding:1px 6px;margin-left:4px">REF</span>' : ''}</div>
             ${p.codigo ? `<div class="sri-codigo">${esc(p.codigo)}</div>` : ''}
             ${stock}
           </div>
