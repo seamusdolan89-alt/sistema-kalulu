@@ -85,6 +85,7 @@ const Informes = (() => {
     ventasDiasPrecio: 90,       // "Precios y Etiquetas": ventana (en días) de la columna "Cant. vendida"
     soloConStockPrecio: false,  // "Precios y Etiquetas": ocultar productos sin stock
     tipoSalida: 'todos', // 'todos' | 'consumo' | 'rotura' | 'vencimiento' | 'ajuste'
+    motivoSalida: '',    // segundo filtro: nombre del motivo ('' = todos), sirve con o sin persona
     sustMostrarSinGrupo: false, // informe "Grupos de Sustitutos": filtro de productos sin grupo
     sustFiltroTexto: '', // informe "Grupos de Sustitutos": filtro por nombre/código
     mobilePeriod: 'mes', // 'hoy' | 'semana' | 'mes' | 'elegir-mes' — solo Admin-POS mobile
@@ -689,11 +690,28 @@ const Informes = (() => {
     const sid   = state.sucursalId;
 
     const porTipo = !!TIPO_SALIDA_LABEL[state.tipoSalida];
+    const raws = state.motivoSalida ? motivosCrudosDe(state.motivoSalida) : [];
     return {
       where: `ci.sucursal_id = ? AND ci.fecha >= ? AND ci.fecha < ?
-              ${porTipo ? `AND ${SQL_TIPO_SALIDA} = ?` : ''}`,
-      params: [sid, desde, hasta, ...(porTipo ? [state.tipoSalida] : [])],
+              ${porTipo ? `AND ${SQL_TIPO_SALIDA} = ?` : ''}
+              ${state.motivoSalida ? `AND ci.motivo IN (${raws.map(() => '?').join(',') || "''"})` : ''}`,
+      params: [sid, desde, hasta, ...(porTipo ? [state.tipoSalida] : []), ...raws],
     };
+  }
+
+  // Motivos tal como los guardan los distintos caminos (más los que haya en la base)
+  const MOTIVOS_CONOCIDOS = ['uso_interno', 'Consumo', 'muestra', 'limpieza', 'otro', 'rotura', 'Rotura',
+    'vencimiento', 'ajuste', 'ajuste_negativo', 'Ajuste de stock',
+    'Devolución — producto defectuoso', 'Devolución — producto vencido'];
+  function motivosCrudos() {
+    const enBase = (window.SGA_DB.query(`SELECT DISTINCT motivo FROM consumo_interno`) || [])
+      .map(r => r.motivo).filter(Boolean);
+    return [...new Set([...MOTIVOS_CONOCIDOS, ...enBase])];
+  }
+  // Varios motivos guardados distinto se muestran con el mismo nombre ('rotura' y 'Rotura'):
+  // el filtro se hace por el nombre que ve el usuario.
+  function motivosCrudosDe(etiqueta) {
+    return motivosCrudos().filter(m => motivoSalida(m) === etiqueta);
   }
 
   function querySalidasStock() {
@@ -1084,10 +1102,19 @@ const Informes = (() => {
             <option value="vencimiento"${state.tipoSalida === 'vencimiento' ? ' selected' : ''}>Vencimiento</option>
             <option value="ajuste"${state.tipoSalida === 'ajuste' ? ' selected' : ''}>Ajuste de stock</option>
           </select>
+          <label style="margin-left:16px">Motivo</label>
+          <select id="inf-motivo-salida" class="inf-select" style="min-width:200px">
+            <option value="">Todos</option>
+            ${[...new Set(motivosCrudos().map(motivoSalida))].sort((a, b) => a.localeCompare(b, 'es'))
+              .map(l => `<option value="${esc(l)}"${state.motivoSalida === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+          </select>
         </div>
       `;
       ge('inf-tipo-salida')?.addEventListener('change', e => {
         state.tipoSalida = e.target.value;
+      });
+      ge('inf-motivo-salida')?.addEventListener('change', e => {
+        state.motivoSalida = e.target.value;
       });
     } else if (state.reporte === 'aging_cc') {
       bar.innerHTML = `
@@ -2390,7 +2417,8 @@ const Informes = (() => {
     const totCosto  = rows.reduce((s, r) => s + (r.costo_total || 0), 0);
     const totVenta  = rows.reduce((s, r) => s + (r.venta_total || 0), 0);
     const totMovs   = rows.reduce((s, r) => s + (r.num_movimientos || 0), 0);
-    const filtroLabel = TIPO_SALIDA_LABEL[state.tipoSalida] || 'Todos los tipos';
+    const filtroLabel = (TIPO_SALIDA_LABEL[state.tipoSalida] || 'Todos los tipos')
+      + (state.motivoSalida ? ` · Motivo: ${state.motivoSalida}` : '');
     return `
       <div class="inf-report-header">
         <div class="inf-report-title">
@@ -3044,7 +3072,7 @@ const Informes = (() => {
     const title   = REPORTES.find(r => r.id === rep)?.label || rep;
     const periodo = rep === 'aging_cc'    ? `Estado al ${new Date().toLocaleDateString('es-AR')}` :
                     rep === 'stock_muerto' ? `Sin ventas en los últimos ${state.diasSinMovimiento} días` :
-                    rep === 'salidas_stock' ? `Período: ${fmtPeriodo()} · ${TIPO_SALIDA_LABEL[state.tipoSalida] || 'Todos los tipos'}` :
+                    rep === 'salidas_stock' ? `Período: ${fmtPeriodo()} · ${TIPO_SALIDA_LABEL[state.tipoSalida] || 'Todos los tipos'}${state.motivoSalida ? ` · Motivo: ${state.motivoSalida}` : ''}` :
                     rep === 'sustitutos_grupos' ? `Estado al ${new Date().toLocaleDateString('es-AR')}` :
                     rep === 'precios_etiquetas' ? (sinFiltros || state.diasSinModificarPrecio === 0
                       ? 'Todos los productos'

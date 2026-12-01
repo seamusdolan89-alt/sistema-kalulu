@@ -172,6 +172,20 @@ def main():
             assert (celdas[2], n) == (unidades, cuantas), (tipo, celdas, n)
         assert "Ajuste de stock" in page.locator("#inf-sal-tabla").inner_text()
 
+        print("--- Filtro por motivo, sin elegir persona ---")
+        page.select_option("#inf-tipo-salida", "todos")
+        def con_motivo(motivo):
+            page.select_option("#inf-motivo-salida", motivo)
+            page.locator("#inf-btn-generar").click()
+            page.wait_for_timeout(600)
+            return filas.count(), page.locator("#inf-sal-tabla").inner_text() if filas.count() else ""
+        n, texto = con_motivo("Limpieza y mantenimiento")
+        assert n == 1 and "Limpieza y mantenimiento" in texto and "Consumo" not in texto.replace("Consumo Interno", ""), (n, texto)
+        n, _ = con_motivo("Rotura")   # 'rotura' y 'Rotura' son el mismo motivo para quien mira
+        assert n == 2, n
+        n, _ = con_motivo("")
+        assert n == 10, n
+
         page.evaluate("() => window.SGA_DB.run(`DELETE FROM consumo_interno WHERE id LIKE 'tipo-%'`)")
         assert_stock_integro(page, 'al final de test_operaciones_stock_salidas.py')
         assert not errors, f"Errores JS no capturados en pagina: {errors}"
