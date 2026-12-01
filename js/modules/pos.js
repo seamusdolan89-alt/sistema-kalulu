@@ -2,7 +2,7 @@
 // POS usa SGA_Clientes.getTopeDisponible() para el limite de fiado, y depender
 // del preload de app.js dejaba ese control mudo en una pestaña vieja.
 import './clientes.js';
-import Buscador from './buscador_productos.js?v=3';
+import Buscador from './buscador_productos.js?v=4';
 // Motor de impresion del ticket (documento aislado + ancho de rollo configurable). Antes el boton
 // "Imprimir ticket" hacia window.print() de la pantalla ENTERA, con los botones y todo.
 import Impresion from './impresion.js';

@@ -1,4 +1,4 @@
-import Buscador from './buscador_productos.js?v=3';
+import Buscador from './buscador_productos.js?v=4';
 /**
  * editor-producto.js — Full-page Product Editor
  *

@@ -4,7 +4,7 @@
 
 import GruposSustitutos from './grupos_sustitutos.js';
 import { analizarQuiebres, cierresDeDias, inicioHistorial, leerMovimiento } from './quiebres.js';
-import Buscador from './buscador_productos.js?v=3';
+import Buscador from './buscador_productos.js?v=4';
 // Import estatico (no window.SGA_Familia), igual que compras_v2.js/editor-producto.js/
 // operaciones_stock.js: el wizard de familia se abre tambien desde "Precios y Etiquetas".
 import Familia from './familia.js';
@@ -2776,7 +2776,7 @@ const Informes = (() => {
         window.SGA_Sync?.pushPending?.();
         cerrar();
         refrescarReporteSustitutos();
-      });
+      }, { esReferencia: p => GruposSustitutos.referenciaRealDe(p.id) === p.id });
     });
     buscar.focus();
   }
