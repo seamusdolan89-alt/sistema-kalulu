@@ -41,7 +41,20 @@ const Informes = (() => {
     consumo:     'Consumo Interno',
     rotura:      'Rotura',
     vencimiento: 'Vencimiento',
+    ajuste:      'Ajuste de stock',
   };
+
+  // A qué tipo pertenece cada motivo de consumo_interno. Cada camino lo escribe distinto: las
+  // pantallas de Operaciones de Stock ('rotura', 'ajuste', 'uso_interno'…) y lo que se aprueba en
+  // Aprobaciones Pendientes ('Rotura', 'Consumo', 'Devolución — …'). Lo que no figura es consumo.
+  const MOTIVOS_POR_TIPO = {
+    rotura:      ['rotura', 'Rotura', 'Devolución — producto defectuoso'],
+    vencimiento: ['vencimiento', 'Devolución — producto vencido'],
+    ajuste:      ['ajuste', 'ajuste_negativo', 'Ajuste de stock'],
+  };
+  const SQL_TIPO_SALIDA = `CASE ${Object.entries(MOTIVOS_POR_TIPO)
+    .map(([tipo, motivos]) => `WHEN ci.motivo IN (${motivos.map(m => `'${m}'`).join(',')}) THEN '${tipo}'`)
+    .join(' ')} ELSE 'consumo' END`;
 
   // consumo_interno.motivo tal como lo guarda cada pantalla (lo que no esté acá se muestra tal cual)
   const MOTIVO_SALIDA_LABEL = {
@@ -52,6 +65,7 @@ const Informes = (() => {
     rotura:      'Rotura',
     vencimiento: 'Vencimiento',
     ajuste:      'Ajuste de stock',
+    ajuste_negativo: 'Ajuste de stock',
   };
 
   const MEDIO_LABEL = {
@@ -70,7 +84,7 @@ const Informes = (() => {
     diasSinModificarPrecio: 90, // 0 = todos los productos (sin filtrar)
     ventasDiasPrecio: 90,       // "Precios y Etiquetas": ventana (en días) de la columna "Cant. vendida"
     soloConStockPrecio: false,  // "Precios y Etiquetas": ocultar productos sin stock
-    tipoSalida: 'todos', // 'todos' | 'consumo' | 'rotura' | 'vencimiento'
+    tipoSalida: 'todos', // 'todos' | 'consumo' | 'rotura' | 'vencimiento' | 'ajuste'
     sustMostrarSinGrupo: false, // informe "Grupos de Sustitutos": filtro de productos sin grupo
     sustFiltroTexto: '', // informe "Grupos de Sustitutos": filtro por nombre/código
     mobilePeriod: 'mes', // 'hoy' | 'semana' | 'mes' | 'elegir-mes' — solo Admin-POS mobile
@@ -674,14 +688,11 @@ const Informes = (() => {
     const hasta = toUTC(addOneDay(state.hasta));
     const sid   = state.sucursalId;
 
-    let tipoFilter = '';
-    if (state.tipoSalida === 'consumo')     tipoFilter = `AND ci.motivo NOT IN ('rotura','vencimiento')`;
-    else if (state.tipoSalida === 'rotura')      tipoFilter = `AND ci.motivo = 'rotura'`;
-    else if (state.tipoSalida === 'vencimiento') tipoFilter = `AND ci.motivo = 'vencimiento'`;
-
+    const porTipo = !!TIPO_SALIDA_LABEL[state.tipoSalida];
     return {
-      where: `ci.sucursal_id = ? AND ci.fecha >= ? AND ci.fecha < ? ${tipoFilter}`,
-      params: [sid, desde, hasta],
+      where: `ci.sucursal_id = ? AND ci.fecha >= ? AND ci.fecha < ?
+              ${porTipo ? `AND ${SQL_TIPO_SALIDA} = ?` : ''}`,
+      params: [sid, desde, hasta, ...(porTipo ? [state.tipoSalida] : [])],
     };
   }
 
@@ -695,9 +706,10 @@ const Informes = (() => {
         SUM(ci.cantidad) AS cantidad_total,
         SUM(ci.cantidad * ci.costo_unitario) AS costo_total,
         SUM(ci.cantidad * ci.precio_venta_unitario) AS venta_total,
-        SUM(CASE WHEN ci.motivo NOT IN ('rotura','vencimiento') THEN ci.cantidad ELSE 0 END) AS cant_consumo,
-        SUM(CASE WHEN ci.motivo = 'rotura' THEN ci.cantidad ELSE 0 END) AS cant_rotura,
-        SUM(CASE WHEN ci.motivo = 'vencimiento' THEN ci.cantidad ELSE 0 END) AS cant_vencimiento
+        SUM(CASE WHEN ${SQL_TIPO_SALIDA} = 'consumo' THEN ci.cantidad ELSE 0 END) AS cant_consumo,
+        SUM(CASE WHEN ${SQL_TIPO_SALIDA} = 'rotura' THEN ci.cantidad ELSE 0 END) AS cant_rotura,
+        SUM(CASE WHEN ${SQL_TIPO_SALIDA} = 'vencimiento' THEN ci.cantidad ELSE 0 END) AS cant_vencimiento,
+        SUM(CASE WHEN ${SQL_TIPO_SALIDA} = 'ajuste' THEN ci.cantidad ELSE 0 END) AS cant_ajuste
       FROM consumo_interno ci
       JOIN usuarios u ON u.id = ci.usuario_id
       WHERE ${f.where}
@@ -1070,6 +1082,7 @@ const Informes = (() => {
             <option value="consumo"${state.tipoSalida === 'consumo' ? ' selected' : ''}>Consumo Interno</option>
             <option value="rotura"${state.tipoSalida === 'rotura' ? ' selected' : ''}>Rotura</option>
             <option value="vencimiento"${state.tipoSalida === 'vencimiento' ? ' selected' : ''}>Vencimiento</option>
+            <option value="ajuste"${state.tipoSalida === 'ajuste' ? ' selected' : ''}>Ajuste de stock</option>
           </select>
         </div>
       `;
@@ -2406,6 +2419,7 @@ const Informes = (() => {
               <th class="num">Consumo</th>
               <th class="num">Rotura</th>
               <th class="num">Vencimiento</th>
+              <th class="num">Ajuste de stock</th>
               <th class="num">Valor a costo</th>
               <th class="num">Valor a precio de venta</th>
             </tr></thead>
@@ -2420,6 +2434,7 @@ const Informes = (() => {
                   <td class="num">${r.cant_consumo > 0 ? fmtNum(r.cant_consumo, 2) : '—'}</td>
                   <td class="num ${r.cant_rotura > 0 ? 'text-danger' : ''}">${r.cant_rotura > 0 ? fmtNum(r.cant_rotura, 2) : '—'}</td>
                   <td class="num ${r.cant_vencimiento > 0 ? 'text-danger' : ''}">${r.cant_vencimiento > 0 ? fmtNum(r.cant_vencimiento, 2) : '—'}</td>
+                  <td class="num">${r.cant_ajuste > 0 ? fmtNum(r.cant_ajuste, 2) : '—'}</td>
                   <td class="num bold">${fmtPeso(r.costo_total)}</td>
                   <td class="num">${fmtPeso(r.venta_total)}</td>
                 </tr>
@@ -2429,7 +2444,7 @@ const Informes = (() => {
               <td>TOTAL</td>
               <td class="num">${fmtNum(totMovs)}</td>
               <td class="num">${fmtNum(totCant, 2)}</td>
-              <td colspan="3"></td>
+              <td colspan="4"></td>
               <td class="num bold">${fmtPeso(totCosto)}</td>
               <td class="num">${fmtPeso(totVenta)}</td>
             </tr></tfoot>
@@ -3107,9 +3122,9 @@ const Informes = (() => {
       return { title, periodo, headers, data };
     }
     if (rep === 'salidas_stock') {
-      const headers = ['Persona','Movimientos','Unidades','Consumo','Rotura','Vencimiento','Valor a costo','Valor a precio de venta'];
+      const headers = ['Persona','Movimientos','Unidades','Consumo','Rotura','Vencimiento','Ajuste de stock','Valor a costo','Valor a precio de venta'];
       const data = rows.map(r => [r.usuario, r.num_movimientos, r.cantidad_total,
-        r.cant_consumo, r.cant_rotura, r.cant_vencimiento, r.costo_total, r.venta_total]);
+        r.cant_consumo, r.cant_rotura, r.cant_vencimiento, r.cant_ajuste, r.costo_total, r.venta_total]);
       const detalle = {
         nombre: 'Detalle',
         headers: ['Fecha','Producto','Código','Motivo','Cantidad','Costo unitario','Precio de venta unitario',
