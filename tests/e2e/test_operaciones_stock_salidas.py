@@ -143,6 +143,36 @@ def main():
         assert "95,00" in filtered_text, f"Valor a venta de la rotura ($95,00) no aparece: {filtered_text[:600]!r}"
         assert "130,00" not in filtered_text, "El filtro por Rotura no deberia incluir el total sin filtrar ($130,00)"
 
+        print("--- Cada motivo cae en su tipo: los ajustes ya no son consumo ---")
+        page.evaluate("""() => {
+          const db = window.SGA_DB, now = new Date().toISOString();
+          const base = db.query(`SELECT * FROM consumo_interno LIMIT 1`)[0];
+          // cantidades distintas para reconocer cada suma
+          [['ajuste', 10], ['Ajuste de stock', 20], ['Rotura', 100], ['Devolución — producto defectuoso', 200],
+           ['Devolución — producto vencido', 1000], ['Consumo', 5], ['limpieza', 2]].forEach(([motivo, n], i) =>
+            db.run(`INSERT INTO consumo_interno (id, producto_id, sucursal_id, usuario_id, cantidad,
+                      costo_unitario, precio_venta_unitario, motivo, fecha) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)`,
+                   ['tipo-' + i, base.producto_id, base.sucursal_id, base.usuario_id, n, motivo, now]));
+        }""")
+
+        def generar(tipo):
+            page.select_option("#inf-tipo-salida", tipo)
+            page.locator("#inf-btn-generar").click()
+            page.wait_for_timeout(600)
+            celdas = page.locator(".inf-sal-persona").first.locator("td").all_inner_texts()
+            return celdas, filas.count()
+
+        celdas, n = generar("todos")
+        # base: 1 consumo + 1 rotura + 1 vencimiento
+        assert celdas[3:7] == ["8,00", "301,00", "1.001,00", "30,00"], celdas
+        assert n == 10, n
+        for tipo, unidades, cuantas in [("consumo", "8,00", 3), ("rotura", "301,00", 3),
+                                        ("vencimiento", "1.001,00", 2), ("ajuste", "30,00", 2)]:
+            celdas, n = generar(tipo)
+            assert (celdas[2], n) == (unidades, cuantas), (tipo, celdas, n)
+        assert "Ajuste de stock" in page.locator("#inf-sal-tabla").inner_text()
+
+        page.evaluate("() => window.SGA_DB.run(`DELETE FROM consumo_interno WHERE id LIKE 'tipo-%'`)")
         assert_stock_integro(page, 'al final de test_operaciones_stock_salidas.py')
         assert not errors, f"Errores JS no capturados en pagina: {errors}"
 
