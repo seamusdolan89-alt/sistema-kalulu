@@ -43,6 +43,17 @@ const Informes = (() => {
     vencimiento: 'Vencimiento',
   };
 
+  // consumo_interno.motivo tal como lo guarda cada pantalla (lo que no esté acá se muestra tal cual)
+  const MOTIVO_SALIDA_LABEL = {
+    uso_interno: 'Consumo',
+    muestra:     'Muestra / degustación',
+    limpieza:    'Limpieza y mantenimiento',
+    otro:        'Otro',
+    rotura:      'Rotura',
+    vencimiento: 'Vencimiento',
+    ajuste:      'Ajuste de stock',
+  };
+
   const MEDIO_LABEL = {
     efectivo: 'Efectivo', mercadopago: 'MP', tarjeta: 'Tarjeta',
     transferencia: 'Transf.', cuenta_corriente: 'Cta.Cte.',
@@ -657,7 +668,8 @@ const Informes = (() => {
     return (p - c) / p * 100;
   }
 
-  function querySalidasStock() {
+  // El resumen por persona y su detalle salen del MISMO filtro (período, sucursal y tipo)
+  function filtroSalidas() {
     const desde = toUTC(state.desde);
     const hasta = toUTC(addOneDay(state.hasta));
     const sid   = state.sucursalId;
@@ -667,6 +679,14 @@ const Informes = (() => {
     else if (state.tipoSalida === 'rotura')      tipoFilter = `AND ci.motivo = 'rotura'`;
     else if (state.tipoSalida === 'vencimiento') tipoFilter = `AND ci.motivo = 'vencimiento'`;
 
+    return {
+      where: `ci.sucursal_id = ? AND ci.fecha >= ? AND ci.fecha < ? ${tipoFilter}`,
+      params: [sid, desde, hasta],
+    };
+  }
+
+  function querySalidasStock() {
+    const f = filtroSalidas();
     return window.SGA_DB.query(`
       SELECT
         u.id AS usuario_id,
@@ -680,12 +700,106 @@ const Informes = (() => {
         SUM(CASE WHEN ci.motivo = 'vencimiento' THEN ci.cantidad ELSE 0 END) AS cant_vencimiento
       FROM consumo_interno ci
       JOIN usuarios u ON u.id = ci.usuario_id
-      WHERE ci.sucursal_id = ?
-        AND ci.fecha >= ? AND ci.fecha < ?
-        ${tipoFilter}
+      WHERE ${f.where}
       GROUP BY u.id
       ORDER BY costo_total DESC
-    `, [sid, desde, hasta]);
+    `, f.params);
+  }
+
+  function querySalidasDetalle() {
+    const f = filtroSalidas();
+    return window.SGA_DB.query(`
+      SELECT ci.id, ci.fecha, ci.usuario_id, u.nombre AS usuario,
+             reg.nombre AS registrado_por, ci.registrado_por_usuario_id,
+             COALESCE(p.nombre, '(producto eliminado)') AS producto,
+             (SELECT codigo FROM codigos_barras
+               WHERE producto_id = ci.producto_id AND es_principal = 1 LIMIT 1) AS codigo,
+             ci.motivo, ci.observaciones, ci.cantidad,
+             ci.costo_unitario, ci.precio_venta_unitario,
+             ci.cantidad * ci.costo_unitario AS costo_total,
+             ci.cantidad * ci.precio_venta_unitario AS venta_total
+      FROM consumo_interno ci
+      JOIN usuarios u ON u.id = ci.usuario_id
+      LEFT JOIN usuarios reg ON reg.id = ci.registrado_por_usuario_id
+      LEFT JOIN productos p ON p.id = ci.producto_id
+      WHERE ${f.where}
+      ORDER BY ci.fecha DESC, producto
+    `, f.params);
+  }
+
+  const motivoSalida = (m) => MOTIVO_SALIDA_LABEL[m] || m || '—';
+
+  // Quién lo cargó, solo cuando no es la misma persona a la que se le atribuye
+  const cargadoPorOtro = (d) =>
+    d.registrado_por && d.registrado_por_usuario_id !== d.usuario_id ? d.registrado_por : '';
+
+  // El detalle que se está viendo: todo, o el de la persona elegida en el resumen
+  const salidasVisibles = () => (state.salidasDetalle || [])
+    .filter(d => !state.salidasPersona || d.usuario_id === state.salidasPersona);
+
+  function renderSalidasDetalle() {
+    const filas = salidasVisibles();
+    if (!filas.length) return '';
+    const persona = state.salidasPersona ? filas[0].usuario : '';
+    const suma = (campo) => filas.reduce((s, d) => s + (d[campo] || 0), 0);
+    return `
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:4px 20px 10px">
+        <strong>Detalle — ${persona ? esc(persona) : 'todas las personas'} (${filas.length})</strong>
+        ${persona ? '<button class="btn btn-sm" id="inf-sal-todas">Ver todas las personas</button>'
+          : '<span class="text-muted" style="font-size:12px">Clic en una persona de arriba para ver solo lo suyo</span>'}
+      </div>
+      <div class="inf-table-wrap">
+        <table class="inf-table" id="inf-sal-tabla">
+          <thead><tr>
+            <th>Fecha</th><th>Producto</th><th>Motivo</th><th class="num">Cantidad</th>
+            <th class="num">Costo unitario</th><th class="num">Valor a costo</th>
+            <th class="num">Valor a precio de venta</th><th>Persona</th><th>Observaciones</th>
+          </tr></thead>
+          <tbody>
+            ${filas.map(d => `
+              <tr>
+                <td style="white-space:nowrap">${esc(fmtFechaHora(d.fecha))}</td>
+                <td><strong>${esc(d.producto)}</strong>
+                  ${d.codigo ? `<div class="text-muted mono" style="font-size:11px">${esc(d.codigo)}</div>` : ''}</td>
+                <td>${esc(motivoSalida(d.motivo))}</td>
+                <td class="num bold">${fmtNum(d.cantidad, Number.isInteger(d.cantidad) ? 0 : 2)}</td>
+                <td class="num">${fmtPeso(d.costo_unitario)}</td>
+                <td class="num">${fmtPeso(d.costo_total)}</td>
+                <td class="num">${fmtPeso(d.venta_total)}</td>
+                <td>${esc(d.usuario)}${cargadoPorOtro(d)
+                  ? `<div class="text-muted" style="font-size:11px">cargó ${esc(cargadoPorOtro(d))}</div>` : ''}</td>
+                <td>${esc(d.observaciones || '')}</td>
+              </tr>`).join('')}
+          </tbody>
+          <tfoot><tr>
+            <td colspan="3">TOTAL</td>
+            <td class="num">${fmtNum(suma('cantidad'), 2)}</td>
+            <td></td>
+            <td class="num bold">${fmtPeso(suma('costo_total'))}</td>
+            <td class="num">${fmtPeso(suma('venta_total'))}</td>
+            <td colspan="2"></td>
+          </tr></tfoot>
+        </table>
+      </div>`;
+  }
+
+  function attachSalidasListeners() {
+    const detalle = ge('inf-sal-detalle');
+    if (!detalle) return;
+    const elegir = (id) => {
+      state.salidasPersona = id;
+      detalle.innerHTML = renderSalidasDetalle();
+      document.querySelectorAll('.inf-sal-persona').forEach(tr => {
+        const activa = tr.dataset.id === id;
+        tr.style.background = activa ? 'var(--color-primary-light)' : '';
+        tr.querySelector('button').setAttribute('aria-pressed', activa);
+      });
+      ge('inf-sal-todas')?.addEventListener('click', () => elegir(null));
+    };
+    document.querySelectorAll('.inf-sal-persona').forEach(tr => tr.addEventListener('click', () => {
+      elegir(state.salidasPersona === tr.dataset.id ? null : tr.dataset.id);
+      if (state.salidasPersona) detalle.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }));
   }
 
   // ── INIT ──────────────────────────────────────────────────────────────────────
@@ -1067,6 +1181,8 @@ const Informes = (() => {
             break;
           case 'salidas_stock':
             state.data = querySalidasStock();
+            state.salidasDetalle = querySalidasDetalle();
+            state.salidasPersona = null;
             resultsEl.innerHTML = renderSalidasStock(state.data);
             break;
           case 'sustitutos_grupos':
@@ -1091,6 +1207,7 @@ const Informes = (() => {
         attachExportListeners();
         attachBajasListeners();
         attachQuiebresListeners();
+        attachSalidasListeners();
       } catch (e) {
         console.error('[Informes]', e);
         resultsEl.innerHTML = `<div class="inf-error">Error al generar el reporte: ${esc(e.message)}</div>`;
@@ -2294,8 +2411,10 @@ const Informes = (() => {
             </tr></thead>
             <tbody>
               ${rows.map(r => `
-                <tr>
-                  <td><strong>${esc(r.usuario)}</strong></td>
+                <tr class="inf-sal-persona" data-id="${esc(r.usuario_id)}" style="cursor:pointer"
+                    title="Ver el detalle de ${esc(r.usuario)}">
+                  <td><button type="button" aria-pressed="false"
+                        style="background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--color-primary);cursor:pointer;text-decoration:underline">${esc(r.usuario)}</button></td>
                   <td class="num">${fmtNum(r.num_movimientos)}</td>
                   <td class="num">${fmtNum(r.cantidad_total, 2)}</td>
                   <td class="num">${r.cant_consumo > 0 ? fmtNum(r.cant_consumo, 2) : '—'}</td>
@@ -2316,6 +2435,7 @@ const Informes = (() => {
             </tr></tfoot>
           </table>
         </div>
+        <div id="inf-sal-detalle">${renderSalidasDetalle()}</div>
       `}
     `;
   }
@@ -2990,7 +3110,15 @@ const Informes = (() => {
       const headers = ['Persona','Movimientos','Unidades','Consumo','Rotura','Vencimiento','Valor a costo','Valor a precio de venta'];
       const data = rows.map(r => [r.usuario, r.num_movimientos, r.cantidad_total,
         r.cant_consumo, r.cant_rotura, r.cant_vencimiento, r.costo_total, r.venta_total]);
-      return { title, periodo, headers, data };
+      const detalle = {
+        nombre: 'Detalle',
+        headers: ['Fecha','Producto','Código','Motivo','Cantidad','Costo unitario','Precio de venta unitario',
+                  'Valor a costo','Valor a precio de venta','Persona','Cargado por','Observaciones'],
+        data: salidasVisibles().map(d => [fmtFechaHora(d.fecha), d.producto, d.codigo || '',
+          motivoSalida(d.motivo), d.cantidad, d.costo_unitario, d.precio_venta_unitario,
+          d.costo_total, d.venta_total, d.usuario, d.registrado_por || '', d.observaciones || '']),
+      };
+      return { title, periodo, headers, data, detalle };
     }
     if (rep === 'stock_muerto') {
       const headers = ['Código','Nombre','Categoría','Proveedor',
@@ -3051,6 +3179,11 @@ const Informes = (() => {
     ws['!cols'] = ed.headers.map(() => ({ wch: 18 }));
     const wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, ed.title.slice(0, 31));
+    if (ed.detalle) {
+      const wsDet = window.XLSX.utils.aoa_to_sheet([ed.detalle.headers, ...ed.detalle.data]);
+      wsDet['!cols'] = ed.detalle.headers.map(() => ({ wch: 18 }));
+      window.XLSX.utils.book_append_sheet(wb, wsDet, ed.detalle.nombre);
+    }
     window.XLSX.writeFile(wb, `${ed.title.replace(/\s+/g, '_')}_${state.desde || 'hoy'}.xlsx`);
   }
 
@@ -3061,7 +3194,8 @@ const Informes = (() => {
       const s = String(cell == null ? '' : cell);
       return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g,'""')}"` : s;
     };
-    const allRows = [[ed.title], [ed.periodo], [], ed.headers, ...ed.data];
+    const allRows = [[ed.title], [ed.periodo], [], ed.headers, ...ed.data,
+      ...(ed.detalle ? [[], [ed.detalle.nombre], ed.detalle.headers, ...ed.detalle.data] : [])];
     const csv = allRows.map(row => row.map(escCell).join(',')).join('\n');
     const blob = new Blob(['' + csv], { type: 'text/csv;charset=utf-8;' });
     const url  = URL.createObjectURL(blob);

@@ -93,6 +93,43 @@ def main():
         assert "130,00" in report_text, f"Valor a costo total esperado $130,00 no aparece: {report_text[:600]!r}"
         assert "255,00" in report_text, f"Valor a venta total esperado $255,00 no aparece: {report_text[:600]!r}"
 
+        print("--- Detalle: una fila por salida, filtro por persona y exportacion ---")
+        filas = page.locator("#inf-sal-tabla tbody tr")
+        assert filas.count() == 3, f"El detalle deberia tener las 3 salidas: {filas.count()}"
+        detalle = page.locator("#inf-sal-detalle").inner_text()
+        for texto in ["Rotura", "Vencimiento", "Consumo", "Observaciones".upper()]:
+            assert texto.lower() in detalle.lower(), f"Falta {texto!r} en el detalle: {detalle[:600]!r}"
+        nombres = page.evaluate("""() => window.SGA_DB.query(
+            `SELECT p.nombre FROM consumo_interno ci JOIN productos p ON p.id = ci.producto_id`).map(r => r.nombre)""")
+        assert all(n in detalle for n in nombres), (nombres, detalle[:600])
+        # otra persona con una salida propia: al elegirla queda solo lo suyo
+        page.evaluate("""() => {
+          const db = window.SGA_DB, now = new Date().toISOString();
+          const base = db.query(`SELECT * FROM consumo_interno LIMIT 1`)[0];
+          db.run(`INSERT INTO usuarios (id, nombre, username, password_hash, rol) VALUES ('u-otra', 'Otra Persona', 'otra', 'x', 'cajero')`);
+          db.run(`INSERT INTO consumo_interno (id, producto_id, sucursal_id, usuario_id, registrado_por_usuario_id,
+                    cantidad, costo_unitario, precio_venta_unitario, motivo, observaciones, fecha)
+                  VALUES ('ci-otra', ?, ?, 'u-otra', ?, 2, 0, 0, 'muestra', 'para probar', ?)`,
+                 [base.producto_id, base.sucursal_id, base.usuario_id, now]);
+        }""")
+        page.locator("#inf-btn-generar").click()
+        page.wait_for_timeout(600)
+        assert filas.count() == 4
+        page.locator(".inf-sal-persona button", has_text="Otra Persona").click()
+        assert filas.count() == 1, page.locator("#inf-sal-detalle").inner_text()
+        propio = filas.first.inner_text()
+        assert "Muestra" in propio and "para probar" in propio and "cargó" in propio, propio
+        with page.expect_download() as descarga:
+            page.locator("#inf-btn-csv").click()
+        csv = open(descarga.value.path(), encoding="utf-8-sig").read()
+        assert "Detalle" in csv and "para probar" in csv, csv[:900]
+        assert csv.split("Detalle", 1)[1].strip().count("\n") == 1, "El CSV debe traer el detalle que se esta viendo"
+        with page.expect_download():
+            page.locator("#inf-btn-excel").click()
+        page.locator("#inf-sal-todas").click()
+        assert filas.count() == 4
+        page.evaluate("() => window.SGA_DB.run(`DELETE FROM consumo_interno WHERE id = 'ci-otra'`)")
+
         print("--- Filtrar por Rotura: debe quedar solo esa fila ---")
         page.select_option("#inf-tipo-salida", "rotura")
         page.wait_for_timeout(200)
@@ -101,6 +138,7 @@ def main():
         page.screenshot(path=os.path.join(SCREENSHOT_DIR, "salidas_stock_rotura.png"), full_page=True)
 
         filtered_text = page.locator("#app").inner_text()
+        assert filas.count() == 1, "El detalle debe respetar el filtro por tipo"
         assert "50,00" in filtered_text, f"Valor a costo de la rotura ($50,00) no aparece: {filtered_text[:600]!r}"
         assert "95,00" in filtered_text, f"Valor a venta de la rotura ($95,00) no aparece: {filtered_text[:600]!r}"
         assert "130,00" not in filtered_text, "El filtro por Rotura no deberia incluir el total sin filtrar ($130,00)"
