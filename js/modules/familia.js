@@ -168,7 +168,7 @@ const SGA_Familia = (() => {
 
   // compraId (opcional): si el wizard se abre durante la carga de una compra, el historial de precios
   // referencia esa compra (el detalle de compra resalta lo que cambio); sin el, el producto origen.
-  function showHerenciaModal({ prodId, prodNombre, nuevoCosto, nuevoPrecio, onDone, onSync, compraId = null }) {
+  function showHerenciaModal({ prodId, prodNombre, nuevoCosto, nuevoPrecio, onDone, onSync, compraId = null, excluir = [] }) {
     const done = () => { if (typeof onDone === 'function') onDone(); };
     ensureCss();
     const thisProd = db().query(
@@ -242,6 +242,8 @@ const SGA_Familia = (() => {
       miembros = [madreRow, ...siblings];
     }
 
+    // excluir: miembros que ya tomaron su propio costo (ej. actualización por lista de proveedor)
+    miembros = miembros.filter(m => !excluir.includes(m.id));
     if (miembros.length === 0) { done(); return; }
 
     // ── Row renderer ──
