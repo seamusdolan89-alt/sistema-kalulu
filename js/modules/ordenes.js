@@ -6,6 +6,7 @@
 
 import Buscador from './buscador_productos.js?v=4';
 import GruposSustitutos from './grupos_sustitutos.js';
+import CodigosProveedor from './codigos_proveedor.js';
 import { crearCalculadorSinStock, inicioUltimosDias } from './quiebres.js';
 // REGLA: los grupos de sustitutos (tabla producto_sustitutos) se leen y se escriben SOLO por el
 // motor (grupos_sustitutos.js): stockDelGrupo, miembrosDe, referenciaRealDe, agruparConReferencia,
@@ -258,6 +259,9 @@ const Ordenes = (() => {
 
     orden.items = db().query(`
       SELECT oi.*,
+             (SELECT codigo FROM producto_codigo_proveedor
+              WHERE producto_id = oi.producto_id AND proveedor_id = ?
+              ORDER BY updated_at DESC LIMIT 1) AS prod_codigo_prov,
              pr.nombre AS producto_nombre,
              pr.unidad_medida,
              pr.costo AS prod_costo,
@@ -269,7 +273,9 @@ const Ordenes = (() => {
       LEFT JOIN productos pr ON pr.id = oi.producto_id
       WHERE oi.orden_id = ?
       ORDER BY oi.rowid
-    `, [ordenId]);
+    `, [orden.proveedor_id, ordenId]);
+    // El código recordado del producto completa las órdenes que no tienen uno propio
+    orden.items.forEach(it => { it.codigo_proveedor = it.codigo_proveedor || it.prod_codigo_prov || null; });
 
     return orden;
   }
@@ -823,9 +829,20 @@ const Ordenes = (() => {
       const inputCod   = row.querySelector('.ord-cell-input-cod');
       const inputNotas = row.querySelector('.ord-cell-input-text');
 
+      let codGuardado = inputCod?.value?.trim() || '';
       const saveRow = () => {
         const notas = inputNotas?.value?.trim() || null;
-        const cod   = inputCod?.value?.trim() || null;
+        let cod     = inputCod?.value?.trim() || null;
+        // Lo que se escribe en la orden queda recordado para ese producto y proveedor
+        if (inputCod && (cod || '') !== codGuardado) {
+          const prodId = row.dataset.prod;
+          if (prodId && orden.proveedor_id
+              && !CodigosProveedor.asignarConAviso(orden.proveedor_id, prodId, cod, row.dataset.nombre)) {
+            inputCod.value = codGuardado;
+            cod = codGuardado || null;
+          }
+          codGuardado = cod || '';
+        }
         db().run(
           `UPDATE orden_compra_items SET notas = ?, codigo_proveedor = ? WHERE id = ?`,
           [notas, cod, itemId]

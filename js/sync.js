@@ -439,7 +439,8 @@
     const sucursalId = window.SK_SUCURSAL_FIREBASE_ID || 'sucursal-1';
 
     for (const row of rows) {
-      const docId = pk ? row[pk] : compositeKey.map(k => row[k]).join('_');
+      // Una "/" (ej. en un código de proveedor) partiría la ruta del documento en Firestore
+      const docId = pk ? row[pk] : compositeKey.map(k => row[k]).join('_').replace(/\//g, '∕');
       if (!docId) continue;
 
       let data = denormalize ? denormalize(row) : { ...row };
@@ -485,7 +486,8 @@
     const sucursalId = window.SK_SUCURSAL_FIREBASE_ID || 'sucursal-1';
 
     for (const row of rows) {
-      const docId = pk ? row[pk] : compositeKey.map(k => row[k]).join('_');
+      // Una "/" (ej. en un código de proveedor) partiría la ruta del documento en Firestore
+      const docId = pk ? row[pk] : compositeKey.map(k => row[k]).join('_').replace(/\//g, '∕');
       if (!docId) continue;
 
       let data = denormalize ? denormalize(row) : { ...row };
@@ -1462,9 +1464,10 @@
     if (tienePendienteLocal('producto_codigo_proveedor', 'proveedor_id = ? AND codigo = ?', [data.proveedor_id, data.codigo])) return;
     window.SGA_DB.run(`
       INSERT OR REPLACE INTO producto_codigo_proveedor
-        (proveedor_id, codigo, producto_id, sync_status, updated_at)
-      VALUES (?,?,?,'synced',?)`,
-      [data.proveedor_id, data.codigo, data.producto_id, data.updated_at || new Date().toISOString()]
+        (proveedor_id, codigo, producto_id, unidades_por_precio, sync_status, updated_at)
+      VALUES (?,?,?,?,'synced',?)`,
+      [data.proveedor_id, data.codigo, data.producto_id ?? null, data.unidades_por_precio ?? 1,
+       data.updated_at || new Date().toISOString()]
     );
   }
 

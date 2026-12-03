@@ -567,6 +567,7 @@
         proveedor_id TEXT REFERENCES proveedores(id),
         codigo TEXT NOT NULL,
         producto_id TEXT REFERENCES productos(id),
+        unidades_por_precio REAL DEFAULT 1,
         sync_status TEXT DEFAULT 'pending',
         updated_at TEXT,
         PRIMARY KEY (proveedor_id, codigo)
@@ -921,6 +922,7 @@
       "ALTER TABLE ordenes_compra ADD COLUMN confirmada_en TEXT",
       // orden_compra_items — columnas para el nuevo flujo de sugerencia
       "ALTER TABLE orden_compra_items ADD COLUMN codigo_proveedor TEXT",
+      "ALTER TABLE producto_codigo_proveedor ADD COLUMN unidades_por_precio REAL DEFAULT 1",
       "ALTER TABLE orden_compra_items ADD COLUMN stock_actual REAL",
       "ALTER TABLE orden_compra_items ADD COLUMN stock_minimo REAL",
       "ALTER TABLE orden_compra_items ADD COLUMN cantidad_deseada REAL",
