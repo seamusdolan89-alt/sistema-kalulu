@@ -8,6 +8,7 @@ import Buscador from './buscador_productos.js?v=4';
 
 import Familia from './familia.js';
 import GruposSustitutos from './grupos_sustitutos.js';
+import CodigosProveedor from './codigos_proveedor.js';
 
 const EditorProducto = (() => {
   'use strict';
@@ -304,6 +305,8 @@ const EditorProducto = (() => {
         </select>
       </div>
     </div>
+
+    <div class="ed-subsection" id="ed-codigos-prov" style="${state.isNew ? 'display:none' : ''}"></div>
 
     <!-- ── PRESENTACIÓN COMERCIAL ──────────────────────────── -->
     <div class="ed-subsection">
@@ -2671,6 +2674,10 @@ const EditorProducto = (() => {
         const refId = refLink.dataset.id;
         if (refId) window.location.hash = `#editor-producto/${refId}`;
       });
+    }
+
+    if (!state.isNew) {
+      CodigosProveedor.montarEnFicha(ge('ed-codigos-prov'), state.productoId, state.producto?.nombre || 'este producto');
     }
 
     // Dirty tracking

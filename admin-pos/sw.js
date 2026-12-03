@@ -71,7 +71,7 @@ const OWN_PATHS = [
   'js/modules/adelanto_pago.js', 'js/modules/ajuste_stock.js', 'js/modules/ajuste_stock_positivo.js',
   'js/modules/consumo_interno.js', 'js/modules/roturas.js', 'js/modules/flujo.js',
   'js/modules/aprobaciones_pendientes.js', 'js/modules/buscador_productos.js', 'js/modules/clientes.js',
-  'js/modules/grupos_sustitutos.js', 'js/modules/gastos.js', 'js/modules/pago_proveedor_wizard.js',
+  'js/modules/grupos_sustitutos.js', 'js/modules/codigos_proveedor.js', 'js/modules/gastos.js', 'js/modules/pago_proveedor_wizard.js',
   'js/modules/sugerencias.js', 'js/modules/ordenes.js', 'js/modules/vencimientos.js',
   'js/modules/etiquetas.js', 'js/modules/peek_productos.js', 'js/modules/cuenta_corriente_proveedores.js',
   'js/modules/nota_credito_wizard.js', 'js/modules/caja.js', 'js/modules/pos.js',

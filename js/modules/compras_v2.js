@@ -7,6 +7,7 @@
 import Familia from './familia.js';
 import Buscador from './buscador_productos.js?v=4';
 import GruposSustitutos from './grupos_sustitutos.js';
+import CodigosProveedor from './codigos_proveedor.js';
 
 const ComprasV2 = (() => {
 
@@ -1654,11 +1655,7 @@ const ComprasV2 = (() => {
 
     // Aprender el matcheo (código de este proveedor → este producto) para la próxima compra
     if (state.proveedorId && it.codigoProveedor && datos.productoId) {
-      db().run(
-        `INSERT OR REPLACE INTO producto_codigo_proveedor (proveedor_id, codigo, producto_id, sync_status, updated_at)
-         VALUES (?,?,?,'pending',?)`,
-        [state.proveedorId, it.codigoProveedor, datos.productoId, nowISO()]
-      );
+      CodigosProveedor.aprender(state.proveedorId, it.codigoProveedor, datos.productoId);
     }
 
     renderCart();

@@ -10,6 +10,7 @@ import Buscador from './buscador_productos.js?v=4';
 import Familia from './familia.js';
 // Unica via de impresion de etiquetas (marca "ultima impresion"): la usa "Bajas de Precio".
 import Etiquetas from './etiquetas.js';
+import CodigosProveedor from './codigos_proveedor.js';
 
 const Informes = (() => {
   'use strict';
@@ -28,6 +29,7 @@ const Informes = (() => {
     { id: 'precios_etiquetas',  label: 'Precios y Etiquetas' },
     { id: 'bajas_precio',       label: 'Bajas de Precio (etiquetas de oferta)' },
     { id: 'accesos_usuarios',   label: 'Accesos de Usuarios' },
+    { id: 'codigos_proveedor',  label: 'Códigos de Proveedor' },
   ];
 
   // can_informes (ruta) es el acceso a la SECCIÓN; cada id de REPORTES tiene
@@ -1091,6 +1093,8 @@ const Informes = (() => {
       ge('inf-solo-stock-precio')?.addEventListener('change', e => {
         state.soloConStockPrecio = e.target.checked;
       });
+    } else if (state.reporte === 'codigos_proveedor') {
+      CodigosProveedor.barraFiltros(bar);
     } else if (state.reporte === 'salidas_stock') {
       bar.innerHTML = `
         <div class="inf-extra-bar-inner">
@@ -1236,6 +1240,9 @@ const Informes = (() => {
           case 'bajas_precio':
             state.data = queryBajasPrecio();
             resultsEl.innerHTML = renderBajasPrecio(state.data);
+            break;
+          case 'codigos_proveedor':
+            CodigosProveedor.montar(resultsEl, { sucursalId: state.sucursalId });
             break;
           case 'accesos_usuarios':
             state.data = queryAccesosUsuarios();
