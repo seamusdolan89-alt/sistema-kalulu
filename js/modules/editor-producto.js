@@ -2232,6 +2232,7 @@ const EditorProducto = (() => {
     familia:              ['Familia',                'background:#6A1B9A;color:white'],
     familias_desajustadas:['Corrección de familias', 'background:#6A1B9A;color:white'],
     informe_precios:      ['Informe de precios',     'background:#E65100;color:white'],
+    lista_proveedor:      ['Lista del proveedor',    'background:#4527A0;color:white'],
     historial_compras:    ['Historial de compras',   'background:#2E7D32;color:white'],
     productos_rapido:     ['Edición rápida',         'background:#1565C0;color:white'],
     importacion:          ['Importación',            'background:#F9A825;color:#222'],

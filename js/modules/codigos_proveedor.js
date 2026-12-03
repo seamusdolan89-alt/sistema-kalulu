@@ -12,6 +12,7 @@
  *  - Nada se vincula solo por el nombre: las sugerencias de la lista las elige el usuario.
  */
 import Buscador from './buscador_productos.js?v=4';
+import ListaPrecios from './lista_precios_proveedor.js';
 
 const CodigosProveedor = (() => {
   'use strict';
@@ -275,6 +276,8 @@ const CodigosProveedor = (() => {
           <span class="inf-periodo" id="cp-contador"></span>
         </div>
         <div class="inf-export-btns">
+          ${lista && editable && window.SGA_Permisos?.can('can_ver_costos')
+            ? '<button type="button" class="btn btn-sm btn-primary" id="cp-actualizar">💲 Actualizar costos con esta lista</button>' : ''}
           <label class="btn btn-sm" style="cursor:pointer">↑ Subir lista del proveedor (Excel)
             <input type="file" id="cp-archivo" accept=".xls,.xlsx,.csv" style="display:none"></label>
         </div>
@@ -364,6 +367,10 @@ const CodigosProveedor = (() => {
       contador();
     }
 
+    cont.querySelector('#cp-actualizar')?.addEventListener('click', () => ListaPrecios.montar(cont, {
+      provId: vista.provId, provNombre: prov?.razon_social || '', lista,
+      volver: () => montar(cont, { sucursalId }),
+    }));
     cont.querySelector('#cp-filtro').addEventListener('input', e => { vista.texto = e.target.value; pintarTabla(); });
     cont.querySelector('#cp-faltan').addEventListener('change', e => { vista.soloFaltan = e.target.checked; pintarTabla(); });
     cont.querySelector('#cp-archivo').addEventListener('change', async e => {
