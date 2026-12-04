@@ -2027,9 +2027,11 @@
   // Trae una sola colección completa, página por página — el cuerpo del
   // loop que antes vivía inline en initialSyncFromFirestore, factorizado
   // para poder reusarlo también en pullUsuariosOnly() (ver más abajo).
+  // Devuelve false si la colección no se pudo bajar entera (se corta la conexión, falla la consulta).
   async function syncCollectionFull(name, applyFn, label, report) {
     let count = 0;
     let lastDoc = null;
+    let completa = true;
 
     while (true) {
       let q = firestoreDb.collection(name).orderBy('updated_at', 'desc').limit(500);
@@ -2046,6 +2048,7 @@
           snap = await q2.get();
         } catch (err2) {
           console.warn(`Sync skip (${name}):`, err2.message);
+          completa = false;
           break;
         }
       }
@@ -2063,6 +2066,7 @@
     }
 
     report(`✓ ${label}: ${count}`);
+    return completa;
   }
 
   // Pull liviano de UNA sola colección (usuarios) — para el pre-login de
@@ -2081,10 +2085,14 @@
     await syncCollectionFull('usuarios', applyUsuarioFull, 'Usuarios', report);
   }
 
-  async function initialSyncFromFirestore(progressFn = () => {}) {
+  // soloHistorial: retoma una descarga que quedó cortada (se cerró o recargó la página). El
+  // catálogo ya está, así que no se vuelve a bajar ni a bloquear la pantalla.
+  async function initialSyncFromFirestore(progressFn = () => {}, { soloHistorial = false } = {}) {
     const report = (msg) => { progressFn(msg); console.log('🔄 Initial Sync:', msg); };
     const ok = await ensureFirestoreConnected(report);
     if (!ok) return;
+    // La marca se pone ANTES de bajar nada: si se corta en cualquier punto, el próximo arranque lo sabe.
+    if (!soloHistorial) await window.SGA_DB.marcarHistorialPendiente(true);
 
     const COLLECTIONS = [
       // Las marcas de borrado van PRIMERO: sin ellas un dispositivo nuevo bajaba
@@ -2160,11 +2168,13 @@
     const essential  = collectionsToSync.filter(c => ESSENTIAL_COLLECTIONS.has(c.name));
     const historical = collectionsToSync.filter(c => !ESSENTIAL_COLLECTIONS.has(c.name));
 
-    for (const { name, applyFn, label } of essential) {
-      report(`Descargando ${label}...`);
-      await syncCollectionFull(name, applyFn, label, report);
+    if (!soloHistorial) {
+      for (const { name, applyFn, label } of essential) {
+        report(`Descargando ${label}...`);
+        await syncCollectionFull(name, applyFn, label, report);
+      }
+      report('Catálogo listo — el resto del historial sigue bajando de fondo.');
     }
-    report('Catálogo listo — el resto del historial sigue bajando de fondo.');
 
     syncHistoricalInBackground(historical); // fire-and-forget a propósito, no se espera
   }
@@ -2188,20 +2198,46 @@
   function syncHistoricalInBackground(historical) {
     if (!historical.length) return Promise.resolve();
     updateSyncBadge('pending');
+    avisoDescarga(true);
     historicalSyncPromise = (async () => {
+      let completo = true;
       for (const { name, applyFn, label } of historical) {
         try {
-          await syncCollectionFull(name, applyFn, label,
+          const entera = await syncCollectionFull(name, applyFn, label,
             (msg) => console.log('🔄 Historial (fondo):', msg));
+          if (!entera) completo = false;
         } catch (err) {
+          completo = false;
           console.warn(`Historial de fondo (${name}) falló:`, err.message);
         }
       }
       closeOrphanSessions();
-      updateSyncBadge('ok');
-      console.log('✅ Historial completo sincronizado de fondo.');
+      avisoDescarga(false);
+      if (completo) {
+        await window.SGA_DB.marcarHistorialPendiente(false);
+        updateSyncBadge('ok');
+        console.log('✅ Historial completo sincronizado de fondo.');
+      } else {
+        updateSyncBadge('error');
+        console.warn('⚠️ El historial quedó incompleto: se reintenta en el próximo arranque.');
+      }
     })();
     return historicalSyncPromise;
+  }
+
+  // Mientras baja el historial el stock y los saldos se ven incompletos: tiene que notarse.
+  function avisoDescarga(visible) {
+    let aviso = document.getElementById('sga-aviso-descarga');
+    if (!visible) { if (aviso) aviso.remove(); return; }
+    if (aviso || !document.body) return;
+    aviso = document.createElement('div');
+    aviso.id = 'sga-aviso-descarga';
+    aviso.setAttribute('role', 'status');
+    aviso.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:6px;z-index:99999;background:#8d5300;' +
+      'color:#fff;padding:6px 14px;border-radius:6px;font:600 13px system-ui,sans-serif;pointer-events:none;' +
+      'max-width:92vw;text-align:center';
+    aviso.textContent = '⏳ Descargando el historial: stock y saldos todavía incompletos. No cierres la página.';
+    document.body.appendChild(aviso);
   }
 
   // ─── Badge visual ─────────────────────────────────────────────────────────────

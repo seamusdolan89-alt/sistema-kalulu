@@ -27,7 +27,7 @@ from playwright.sync_api import sync_playwright
 from helpers import block_firebase, enable_dev_mode, login_via_seed
 
 SEMBRAR = """() => {
-  const hace = (dias) => { const d = new Date(); d.setDate(d.getDate() - dias); d.setHours(12, 0, 0, 0); return d.toISOString(); };
+  const hace = (dias) => { const d = new Date(); d.setDate(d.getDate() - dias); d.setHours(0, 0, 0, 0); return d.toISOString(); };
   const suc = window.SGA_Auth.getCurrentUser().sucursal_id, uid = window.SGA_Auth.getCurrentUser().id;
   const cli = (id, nombre) => window.SGA_DB.run(
     `INSERT INTO clientes (id, nombre, apellido, activo, tope_deuda, sync_status, updated_at) VALUES (?, ?, 'Aging', 1, 100000, 'synced', ?)`, [id, nombre, hace(0)]);
