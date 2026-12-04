@@ -1668,16 +1668,24 @@ const Ordenes = (() => {
   // ── EXPORTAR IMAGEN / PDF ────────────────────────────────────────────────────
 
   /**
-   * Tabla Descripción/Pedido(/Notas) compartida entre "Exportar imagen"
+   * Tabla (Cód. prov./)Descripción/Pedido(/Notas) compartida entre "Exportar imagen"
    * (html2canvas, termina en un PNG) y "Exportar PDF" (impresión nativa del
    * navegador). Se factoriza para que ambos exports muestren siempre lo mismo.
    *
    * La columna Notas solo se agrega si algún item de la orden tiene una nota
    * cargada — si ninguno tiene, ocupaba espacio mostrando "—" en todas las
-   * filas para nada.
+   * filas para nada. Con "Cód. prov." (el código interno del proveedor, para
+   * que arme el pedido con sus propios códigos) pasa lo mismo.
    */
   function construirTablaOrdenHtml(orden) {
     const conNotas = orden.items.some(it => (it.notas || '').trim());
+    const conCodigo = orden.items.some(it => String(it.codigo_proveedor || '').trim());
+    const thCodigo = conCodigo ? `
+            <th style="
+              padding: 9px 12px; text-align: left; color: #fff;
+              font-weight: 700; font-size: 12px; text-transform: uppercase;
+              letter-spacing: 0.04em; border: 1px solid #1a2e4a;
+            ">Cód. prov.</th>` : '';
     const thNotas = conNotas ? `
             <th style="
               padding: 9px 12px; text-align: left; color: #fff;
@@ -1690,7 +1698,7 @@ const Ordenes = (() => {
         font-size: 13px; color: #000; white-space: nowrap;
       ">
         <thead>
-          <tr style="background: #1a2e4a;">
+          <tr style="background: #1a2e4a;">${thCodigo}
             <th style="
               padding: 9px 12px; text-align: left; color: #fff;
               font-weight: 700; font-size: 12px; text-transform: uppercase;
@@ -1711,7 +1719,10 @@ const Ordenes = (() => {
             const tdNotas = conNotas
               ? `<td style="padding: 8px 12px; border: 1px solid #d0d7e3; color: #000;">${esc(it.notas || '—')}</td>`
               : '';
-            return `<tr style="background:${bg}">
+            const tdCodigo = conCodigo
+              ? `<td style="padding: 8px 12px; border: 1px solid #d0d7e3; color: #000;">${esc(String(it.codigo_proveedor || '').trim() || '—')}</td>`
+              : '';
+            return `<tr style="background:${bg}">${tdCodigo}
               <td style="padding: 8px 12px; border: 1px solid #d0d7e3; color: #000;">${nombreItem(it)}</td>
               <td style="padding: 8px 12px; border: 1px solid #d0d7e3; color: #000; text-align: right; font-weight: 600;">${esc(labelApedir(cantFinal, unidad))}</td>${tdNotas}
             </tr>`;
