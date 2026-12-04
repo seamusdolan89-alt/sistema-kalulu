@@ -602,6 +602,14 @@
     router();
   });
 
+  // Si la primera descarga quedó cortada, el equipo ya tiene catálogo (no parece vacío) pero le
+  // falta historia: sin esto no se bajaba nunca más. No se espera, sigue de fondo.
+  function retomarHistorial() {
+    if (!window.SGA_DB.historialPendiente?.()) return;
+    window.SGA_Sync?.initialSyncFromFirestore?.(() => {}, { soloHistorial: true })
+      .catch(e => console.warn('No se pudo retomar el historial:', e.message));
+  }
+
   /**
    * Main initialization
    */
@@ -717,7 +725,8 @@
           if (overlay) overlay.style.display = 'none';
         }
         // Sync periódico normal
-        window.SGA_Sync.initialize().catch(() => {});
+        const listo = window.SGA_Sync.initialize().catch(() => {});
+        if (!isEmpty) listo.then(retomarHistorial);
       } else {
         // POS: sincronización inicial desde Firestore si la BD está vacía (dispositivo nuevo)
         const productCount = window.SGA_DB.query('SELECT COUNT(*) as n FROM productos');
@@ -735,7 +744,8 @@
           }
           if (overlay) overlay.style.display = 'none';
         }
-        window.SGA_Sync.initialize().catch(() => {});
+        const listo = window.SGA_Sync.initialize().catch(() => {});
+        if (!isEmpty) listo.then(retomarHistorial);
       }
 
       // Initialize navigation

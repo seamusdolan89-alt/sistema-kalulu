@@ -143,7 +143,9 @@ self.addEventListener('fetch', (event) => {
     fetch(req)
       .then((resp) => {
         if (!isOwn || resp.ok) {
-          caches.open(CACHE).then((cache) => cache.put(key, resp.clone()));
+          // La copia se saca YA: cuando el cache termina de abrirse, la página puede haber leído el cuerpo.
+          const copia = resp.clone();
+          event.waitUntil(caches.open(CACHE).then((cache) => cache.put(key, copia)).catch(() => {}));
         }
         return resp;
       })

@@ -223,7 +223,7 @@
        nota "isAdminPos" en el script de más abajo. -->
   <div id="sync-overlay" class="sync-overlay">
     <div class="spinner"></div>
-    <h2 style="font-size:1.1rem;margin:0">Preparando Admin-POS...</h2>
+    <h2 style="font-size:1.1rem;margin:0">Preparando el sistema...</h2>
     <p id="sync-progress">Conectando...</p>
   </div>
 
@@ -231,6 +231,14 @@
     <div class="login-header">
       <h1 style="display:flex;align-items:center;justify-content:center;gap:10px"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5l1.2-5.5h15.6l1.2 5.5"/><path d="M3 9.5a2.2 2.2 0 0 0 4.4 0 2.2 2.2 0 0 0 4.4 0 2.2 2.2 0 0 0 4.4 0 2.2 2.2 0 0 0 4.4 0"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6.5h5V20"/></svg>Sistema Kalulu</h1>
       <p>Gestión de Almacén</p>
+    </div>
+
+    <div id="aviso-sin-datos" role="alert" style="display:none;background:#fff4e5;border:1px solid #e0a040;border-radius:6px;padding:12px;margin-bottom:14px;font-size:13px;line-height:1.45;color:#5c3b00">
+      <strong>⚠️ Este equipo no tiene los datos del negocio.</strong><br>
+      Si acá ya se usaba el sistema, avisá al administrador antes de cargar nada.
+      Al ingresar, esperá a que termine la descarga.
+      <div id="aviso-estado" style="margin-top:6px;font-weight:600"></div>
+      <button type="button" id="aviso-reintentar" style="margin-top:8px;padding:6px 12px;border:1px solid #8d5300;border-radius:5px;background:#fff;color:#5c3b00;cursor:pointer">Recuperar usuarios desde la nube</button>
     </div>
 
     <form id="login-form">
@@ -279,9 +287,9 @@
 
   <!-- Core modules -->
   <script src="../js/utils.js?v=50"></script>
-  <script src="../js/db.js?v=73"></script>
+  <script src="../js/db.js?v=74"></script>
   <script src="../js/auth.js?v=55"></script>
-  <script src="../js/sync.js?v=77"></script>
+  <script src="../js/sync.js?v=78"></script>
 
   <!-- Login script -->
   <script>
@@ -307,7 +315,41 @@
       const loginBtn   = document.getElementById('login-btn');
       const loading    = document.getElementById('loading');
 
-      // Todo el trabajo async (init de DB/auth + el pre-sync de admin-pos)
+      async function traerUsuarios() {
+        if (!window.SGA_Sync?.pullUsuariosOnly) return;
+        const overlay = document.getElementById('sync-overlay');
+        const progressEl = document.getElementById('sync-progress');
+        const estado = document.getElementById('aviso-estado');
+        const usuarios = () => window.SGA_DB.query('SELECT id, firebase_uid FROM usuarios');
+        const antes = usuarios();
+        // El admin de fábrica de una base recién creada: se quita cuando llegan los usuarios reales
+        // (si no, quedan dos "admin" y el login puede agarrar el equivocado).
+        const deFabrica = window.SGA_DB.baseNacidaVacia() && antes.length === 1 && antes[0].firebase_uid === 'dev-admin'
+          ? antes[0].id : null;
+        overlay.classList.add('show');
+        loginBtn.disabled = true;
+        estado.textContent = '';
+        try {
+          await Promise.race([
+            window.SGA_Sync.pullUsuariosOnly((msg) => { if (progressEl) progressEl.textContent = msg; }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('la conexión tardó demasiado')), 30000)),
+          ]);
+          if (usuarios().length > 1 && deFabrica) {
+            window.SGA_DB.run('DELETE FROM usuarios WHERE id = ?', [deFabrica]);
+          }
+          estado.textContent = usuarios().some(u => u.id !== deFabrica && !antes.some(a => a.id === u.id))
+            ? 'Usuarios recuperados: ingresá con tu usuario de siempre.'
+            : 'Todavía no se recuperaron los usuarios.';
+        } catch (err) {
+          console.warn('Sync de usuarios previa al login falló (se sigue con los datos locales):', err.message);
+          estado.textContent = 'No se pudo conectar con la nube. Revisá internet y reintentá.';
+        } finally {
+          overlay.classList.remove('show');
+          loginBtn.disabled = false;
+        }
+      }
+
+      // Todo el trabajo async (init de DB/auth + el pre-sync de usuarios)
       // vive en esta promesa, y el <form> engancha su listener de submit
       // ANTES de arrancarla (más abajo) — a propósito: si el listener se
       // engancha recién después de awaitear esto (como estaba antes), un
@@ -337,37 +379,16 @@
           return;
         }
 
-        // Admin-POS en un dispositivo nuevo: la base local recién abierta
-        // solo tiene el admin por defecto (admin/kalulu123) — sin esto no
-        // hay forma de entrar con la contraseña real. Si se ve vacía
-        // (`productos` en 0, proxy de "nunca sincronizó nada"), traer SOLO
-        // usuarios antes de dejar intentar el login — no las ~28
-        // colecciones completas (initialSyncFromFirestore), que en una base
-        // real con meses de ventas/compras podía tardar minutos en una
-        // conexión de celular antes de mostrar siquiera el formulario. El
-        // resto de los datos sigue llegando igual que siempre, pero DESPUÉS
-        // de loguearse, con su propio overlay en admin-pos/index.html. Si
-        // esto falla (sin internet, o bloqueado como en los tests e2e) se
-        // sigue de largo con los datos locales.
-        if (isAdminPos) {
-          const overlay = document.getElementById('sync-overlay');
-          try {
-            const productCount = window.SGA_DB.query('SELECT COUNT(*) as n FROM productos');
-            const isEmpty = !productCount || productCount[0]?.n === 0;
-            if (isEmpty && window.SGA_Sync?.pullUsuariosOnly) {
-              const progressEl = document.getElementById('sync-progress');
-              overlay.classList.add('show');
-              loginBtn.disabled = true;
-              await window.SGA_Sync.pullUsuariosOnly((msg) => {
-                if (progressEl) progressEl.textContent = msg;
-              });
-            }
-          } catch (err) {
-            console.warn('Sync inicial previa al login falló (se sigue con los datos locales):', err.message);
-          } finally {
-            overlay.classList.remove('show');
-            loginBtn.disabled = false;
-          }
+        // Equipo sin datos (nuevo, o que los perdió), en el POS o en Admin-POS: la base recién
+        // abierta solo tiene el admin de fábrica, así que nadie puede entrar con su usuario. Se
+        // avisa y se traen SOLO los usuarios antes del login (no las ~28 colecciones: en una
+        // conexión de celular tardarían minutos). El resto baja después de loguearse. Si falla
+        // (sin internet, o bloqueado como en los tests e2e) queda el botón para reintentar.
+        const productCount = window.SGA_DB.query('SELECT COUNT(*) as n FROM productos');
+        if (!productCount || productCount[0]?.n === 0) {
+          document.getElementById('aviso-sin-datos').style.display = 'block';
+          document.getElementById('aviso-reintentar').addEventListener('click', traerUsuarios);
+          await traerUsuarios();
         }
 
         // Mostrar sección dev si corresponde

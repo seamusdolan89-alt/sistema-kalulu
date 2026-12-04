@@ -78,9 +78,51 @@
       fileHandle = await root.getFileHandle(dbFileName, { create: true });
       db.usingOPFS = true;
       console.log('✅ OPFS storage initialized');
+      pedirAlmacenamientoPersistente();
     } catch (error) {
       console.warn('⚠️ OPFS not available, using localStorage:', error);
       db.useFeature = 'localstorage';
+    }
+  }
+
+  // Sin esto el navegador puede borrar la base local por su cuenta (limpieza, falta de espacio).
+  // Se pide en cada arranque y no se espera: si lo niega, el sistema funciona igual.
+  function pedirAlmacenamientoPersistente() {
+    if (!navigator.storage || !navigator.storage.persist) return;
+    navigator.storage.persist()
+      .then(ok => console.log(ok ? '🔒 Almacenamiento persistente concedido' : '⚠️ El navegador no concedió almacenamiento persistente'))
+      .catch(e => console.warn('storage.persist:', e.message));
+  }
+
+  // Estado de ESTE equipo, guardado en el encabezado del archivo (PRAGMA user_version): viaja con la
+  // base y no es una tabla, así que no sincroniza.
+  const NACIDA_VACIA = 1;          // la base se creó de cero acá (equipo nuevo o datos perdidos)
+  const HISTORIAL_PENDIENTE = 2;   // la descarga del historial desde la nube todavía no terminó
+  let baseRecienCreada = false;
+
+  function leerMarcas() {
+    const r = database.exec('PRAGMA user_version');
+    return r.length ? Number(r[0].values[0][0]) : 0;
+  }
+
+  function ponerMarca(bit, activa) {
+    const marcas = activa ? (leerMarcas() | bit) : (leerMarcas() & ~bit);
+    database.run(`PRAGMA user_version = ${marcas}`);
+  }
+
+  function marcarHistorialPendiente(activa) {
+    ponerMarca(HISTORIAL_PENDIENTE, activa);
+    return saveDatabase();
+  }
+
+  // Lo que trae de fábrica una base nueva (admin, sucursal, medios de cobro...) NUNCA se sube: en un
+  // equipo que perdió sus datos pisaría en la nube lo que el negocio ya tenía configurado.
+  function noSubirDatosDeFabrica() {
+    const tablas = database.exec("SELECT name FROM sqlite_master WHERE type = 'table'");
+    for (const [tabla] of (tablas.length ? tablas[0].values : [])) {
+      const cols = database.exec(`PRAGMA table_info("${tabla}")`);
+      if (!cols.length || !cols[0].values.some(c => c[1] === 'sync_status')) continue;
+      database.run(`UPDATE "${tabla}" SET sync_status = 'synced' WHERE sync_status = 'pending'`);
     }
   }
 
@@ -122,6 +164,7 @@
 
       // Create new database
       database = new SQL.Database();
+      baseRecienCreada = true;
       console.log('📦 New database created');
     } catch (error) {
       console.error('Failed to load database:', error);
@@ -1180,7 +1223,9 @@
         database.run(`UPDATE stock_movimientos SET sync_status = 'synced' WHERE sync_status = 'pending'`);
         database.run(`ALTER TABLE stock_movimientos ADD COLUMN updated_at TEXT`);
       } catch(e) { /* las columnas ya existen: esta migracion ya corrio antes */ }
-      backfillSaldoInicial();
+      // En una base que nació vacía el stock llega de la nube junto con sus movimientos: generar un
+      // saldo inicial con una descarga a medias contaría dos veces y se subiría como si fuera real.
+      if (!baseRecienCreada && !(leerMarcas() & NACIDA_VACIA)) backfillSaldoInicial();
     } catch(e) { console.warn('stock_movimientos:', e.message); }
 
     // ── precios_historial — registro inmutable de CADA cambio de costo / precio ───
@@ -1866,6 +1911,12 @@
         console.log('✅ Primera instalación: usuario admin / kalulu123 creado');
       }
     } catch(e) { console.warn('init admin:', e.message); }
+
+    if (baseRecienCreada) {
+      noSubirDatosDeFabrica();
+      ponerMarca(NACIDA_VACIA, true);
+      baseRecienCreada = false;
+    }
 
     await saveDatabase();
     console.log('✅ All tables created');
@@ -2589,5 +2640,8 @@
     exportarBackup,
     importarBackup,
     flush,
+    baseNacidaVacia: () => !!(leerMarcas() & NACIDA_VACIA),
+    historialPendiente: () => !!(leerMarcas() & HISTORIAL_PENDIENTE),
+    marcarHistorialPendiente,
   };
 })();
