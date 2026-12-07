@@ -760,6 +760,9 @@ const OperacionesStock = (() => {
             // Variación de costo de ESTA compra, en la columna Producto (que es donde hay
             // espacio) -- mismo criterio visual que compras_v2.js (varPct): flecha roja
             // si subió, verde si bajó, % contra el costo guardado antes de esta compra.
+            // En la misma línea que el nombre (no agranda la fila), pegado al borde
+            // derecho de la columna (flex space-between) -- pedido del usuario viendo la
+            // pantalla real: la palabra "costo" sobraba, la flecha + el % ya son claros.
             const cambioCosto = cambiosCosto.get(it.producto_id);
             let costoVarHtml = '';
             if (cambioCosto && cambioCosto.antes > 0.001) {
@@ -767,7 +770,7 @@ const OperacionesStock = (() => {
               if (Math.abs(varPct) > 0.001) {
                 const subiendo = varPct > 0;
                 const colorVar = subiendo ? '#c62828' : '#2e7d32';
-                costoVarHtml = `<div style="font-size:11px;font-weight:700;color:${colorVar}" title="Costo antes de esta compra: ${fmt$(cambioCosto.antes)} → ${fmt$(cambioCosto.despues)}">${subiendo ? '▲' : '▼'} ${subiendo ? '+' : ''}${(varPct * 100).toFixed(1)}% costo</div>`;
+                costoVarHtml = `<span style="font-size:11.5px;font-weight:700;color:${colorVar};white-space:nowrap;flex-shrink:0" title="Costo antes de esta compra: ${fmt$(cambioCosto.antes)} → ${fmt$(cambioCosto.despues)}">${subiendo ? '▲' : '▼'} ${subiendo ? '+' : ''}${(varPct * 100).toFixed(1)}%</span>`;
               }
             }
 
@@ -801,8 +804,10 @@ const OperacionesStock = (() => {
 
             return `<tr class="ops-detalle-row${cambioPv ? ' ops-precio-cambiado' : ''}" data-idx="${idx}"${cambioPv ? ` title="Precio de venta cambiado al cargar esta compra: ${fmt$(cambioPv.antes)} → ${fmt$(cambioPv.despues)}"` : ''} style="border-bottom:1px solid #eef0f3${rowBg ? `;background:${rowBg}` : ''}${cambioPv ? ';box-shadow:inset 4px 0 0 #1976d2' : ''}">
               <td style="padding:8px 10px">
-                <div>${esc(it.producto_nombre || '—')}${esMuestra ? ' <span style="font-size:11px;font-weight:700;color:#6a1fc9">🎁 Muestra</span>' : ''}${tieneDescuento ? ` <span style="font-size:11px;font-weight:700;color:#e65100;background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;padding:1px 6px" title="Esta línea tuvo un descuento del proveedor">🏷️ -${descPct.toFixed(1)}% dto.</span>` : ''}</div>
-                ${costoVarHtml}
+                <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px">
+                  <span class="ops-prod-nombre">${esc(it.producto_nombre || '—')}${esMuestra ? ' <span style="font-size:11px;font-weight:700;color:#6a1fc9">🎁 Muestra</span>' : ''}${tieneDescuento ? ` <span style="font-size:11px;font-weight:700;color:#e65100;background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;padding:1px 6px" title="Esta línea tuvo un descuento del proveedor">🏷️ -${descPct.toFixed(1)}% dto.</span>` : ''}</span>
+                  ${costoVarHtml}
+                </div>
               </td>
               <td style="padding:8px 10px;text-align:right">${it.cantidad}</td>
               <td style="padding:8px 10px;color:#607080">${esc(it.unidad_compra || 'Unidad')}</td>
