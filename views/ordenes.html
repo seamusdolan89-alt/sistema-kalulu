@@ -310,6 +310,15 @@
   .ord-prov-name { font-weight: 600; color: #1a2e4a; flex: 1; }
   .ord-prov-day  { font-size: 11px; color: #43a047; font-weight: 700; }
 
+  .ord-generar-todos-row {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 10px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid #dde3ee; background: #f4f6fa; margin-bottom: 12px;
+  }
+  .ord-generar-todos-row input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; margin-top: 2px; }
+  .ord-generar-todos-row strong { color: #1a2e4a; font-size: 13px; }
+  .ord-generar-todos-hint { font-size: 11.5px; color: #70798c; line-height: 1.4; }
+
   /* Buscar producto */
   .ord-search-input {
     width: 100%; padding: 8px 12px; border: 1px solid #d0d7e3;
@@ -330,6 +339,11 @@
   .ord-tag-libre {
     display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.03em; color: #3a5a9c; background: #e4e9fb;
+    border-radius: 4px; padding: 1px 6px; margin-left: 6px; vertical-align: middle;
+  }
+  .ord-tag-pausado {
+    display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.03em; color: #e65100; background: #fff3e0;
     border-radius: 4px; padding: 1px 6px; margin-left: 6px; vertical-align: middle;
   }
   .ord-row-focus td { background: #eef2ff !important; }
