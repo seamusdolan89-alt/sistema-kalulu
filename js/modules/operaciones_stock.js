@@ -128,10 +128,12 @@ const OperacionesStock = (() => {
     return compra;
   }
 
-  // ── PRECIOS DE VENTA CAMBIADOS AL CARGAR UNA COMPRA ────────────────────────
+  // ── PRECIOS DE VENTA Y COSTOS CAMBIADOS AL CARGAR UNA COMPRA ───────────────
   //
   // Pedido del dueño (24/11/2026): en "Detalle de compra" resaltar los productos cuyo PRECIO DE
   // VENTA se modificó durante la carga de esa compra (lo que la cajera ve en "Resumen de Cambios").
+  // Ampliado (7/12/2026) para devolver también la variación de COSTO de ese mismo tramo, mostrada
+  // en la columna Producto con flecha/porcentaje, mismo criterio que compras_v2.js (varPct).
   // Sale de precios_historial (lo escribe un trigger, sincroniza a Admin-POS):
   //   - cambios con referencia a esta compra: markup predeterminado, revision de precios post-compra
   //     y familia sincronizada desde ese paso.
@@ -139,17 +141,22 @@ const OperacionesStock = (() => {
   //     (arreglado en compras_v2.js, esto cubre lo anterior). Se atribuye a esta compra si cayo en
   //     los 7 dias siguientes a su carga y no hubo despues otra compra de ese producto.
   // A proposito NO cuentan las ediciones hechas desde ESTA pantalla (origen 'historial_compras').
-  // Devuelve Map(producto_id -> { antes, despues }) solo si el precio neto cambio.
-  function getCambiosPrecioDeCompra(compraId) {
+  // El filtro de fila ahora es "precio O costo cambiaron" (antes solo precio) para no perderse una
+  // fila donde solo cambio el costo (ej. sin markup fijo, el precio de venta se corrige a mano
+  // aparte) -- el trigger la escribe igual, con ese precio_anterior == precio_nuevo.
+  // Devuelve { precios, costos }: cada uno Map(producto_id -> { antes, despues }), solo si ESE
+  // valor (precio neto o costo) cambio de verdad en la cadena.
+  function getCambiosPrecioYCostoDeCompra(compraId) {
     // Momento real de carga: el primer movimiento de stock de la compra (compras.fecha es la fecha
     // de la factura, que puede ser anterior). Una compra sin movimientos propios usa esa fecha.
     const cargada = (alias) => `COALESCE((SELECT MIN(sm.fecha) FROM stock_movimientos sm
         WHERE sm.ref_tipo = 'compras' AND sm.ref_id = ${alias}.id), ${alias}.fecha)`;
     const filas = db().query(`
-      SELECT h.producto_id, h.precio_anterior, h.precio_nuevo
+      SELECT h.producto_id, h.precio_anterior, h.precio_nuevo, h.costo_anterior, h.costo_nuevo
         FROM precios_historial h
         JOIN compras c ON c.id = ?
-       WHERE ABS(COALESCE(h.precio_anterior, 0) - COALESCE(h.precio_nuevo, 0)) > 0.001
+       WHERE (ABS(COALESCE(h.precio_anterior, 0) - COALESCE(h.precio_nuevo, 0)) > 0.001
+              OR ABS(COALESCE(h.costo_anterior, 0) - COALESCE(h.costo_nuevo, 0)) > 0.001)
          AND h.producto_id IN (SELECT producto_id FROM compra_items WHERE compra_id = c.id)
          AND (
            (h.ref_tipo = 'compras' AND h.ref_id = c.id
@@ -166,17 +173,20 @@ const OperacionesStock = (() => {
          )
        ORDER BY h.fecha, h.rowid
     `, [compraId]);
-    const cambios = new Map();
+    const precios = new Map();
+    const costos = new Map();
     for (const f of filas) {
-      const c = cambios.get(f.producto_id);
-      if (c) c.despues = f.precio_nuevo;
-      else cambios.set(f.producto_id, { antes: f.precio_anterior, despues: f.precio_nuevo });
+      const p = precios.get(f.producto_id);
+      if (p) p.despues = f.precio_nuevo;
+      else precios.set(f.producto_id, { antes: f.precio_anterior, despues: f.precio_nuevo });
+      const c = costos.get(f.producto_id);
+      if (c) c.despues = f.costo_nuevo;
+      else costos.set(f.producto_id, { antes: f.costo_anterior, despues: f.costo_nuevo });
     }
     // Si se cambio y se volvio al valor de antes, no hubo modificacion.
-    for (const [id, c] of cambios) {
-      if (Math.abs((c.antes || 0) - (c.despues || 0)) <= 0.001) cambios.delete(id);
-    }
-    return cambios;
+    for (const [id, c] of precios) if (Math.abs((c.antes || 0) - (c.despues || 0)) <= 0.001) precios.delete(id);
+    for (const [id, c] of costos) if (Math.abs((c.antes || 0) - (c.despues || 0)) <= 0.001) costos.delete(id);
+    return { precios, costos };
   }
 
   // ── ANULAR UNA COMPRA (cargada por error) ──────────────────────────────────
@@ -612,8 +622,11 @@ const OperacionesStock = (() => {
     const facturaA = (compra.condicion_compra || '') === 'Factura A';
 
     // Productos cuyo precio de venta se modificó al cargar esta compra (solo Admin-POS, que es
-    // donde se ven y revisan los precios).
-    const cambiosPrecio = isAdmin ? getCambiosPrecioDeCompra(compra.id) : new Map();
+    // donde se ven y revisan los precios) y variación de costo (visible para cualquiera que vea
+    // esta pantalla, igual que la propia columna Costo, que tampoco está restringida a admin).
+    const _cambiosPV = getCambiosPrecioYCostoDeCompra(compra.id);
+    const cambiosPrecio = isAdmin ? _cambiosPV.precios : new Map();
+    const cambiosCosto = _cambiosPV.costos;
 
     const estadoCompra = compra.estado || 'confirmada';
     const estadoColor  = ESTADO_COLOR[estadoCompra] || '#445566';
@@ -744,6 +757,20 @@ const OperacionesStock = (() => {
             const rowBg = cambioPv ? COLOR_PRECIO_CAMBIADO
               : esMuestra ? '#f6f2ff' : (tieneDescuento ? '#fff8e1' : '');
 
+            // Variación de costo de ESTA compra, en la columna Producto (que es donde hay
+            // espacio) -- mismo criterio visual que compras_v2.js (varPct): flecha roja
+            // si subió, verde si bajó, % contra el costo guardado antes de esta compra.
+            const cambioCosto = cambiosCosto.get(it.producto_id);
+            let costoVarHtml = '';
+            if (cambioCosto && cambioCosto.antes > 0.001) {
+              const varPct = (cambioCosto.despues - cambioCosto.antes) / cambioCosto.antes;
+              if (Math.abs(varPct) > 0.001) {
+                const subiendo = varPct > 0;
+                const colorVar = subiendo ? '#c62828' : '#2e7d32';
+                costoVarHtml = `<div style="font-size:11px;font-weight:700;color:${colorVar}" title="Costo antes de esta compra: ${fmt$(cambioCosto.antes)} → ${fmt$(cambioCosto.despues)}">${subiendo ? '▲' : '▼'} ${subiendo ? '+' : ''}${(varPct * 100).toFixed(1)}% costo</div>`;
+              }
+            }
+
             // IVA / Costo Final / Precio Neto / Markup (pedido del usuario, 27/10/2026).
             // costo_unitario y costoNeto son EX-IVA (ver calcIvaCalc en compras_v2.js:
             // el IVA de Factura A se calcula COMO ADICIONAL sobre itemSubtotal) --
@@ -773,7 +800,10 @@ const OperacionesStock = (() => {
             const markupBruto = (esMuestra || !tieneDescuento || costoBruto <= 0) ? null : (precioNeto / costoBruto);
 
             return `<tr class="ops-detalle-row${cambioPv ? ' ops-precio-cambiado' : ''}" data-idx="${idx}"${cambioPv ? ` title="Precio de venta cambiado al cargar esta compra: ${fmt$(cambioPv.antes)} → ${fmt$(cambioPv.despues)}"` : ''} style="border-bottom:1px solid #eef0f3${rowBg ? `;background:${rowBg}` : ''}${cambioPv ? ';box-shadow:inset 4px 0 0 #1976d2' : ''}">
-              <td style="padding:8px 10px">${esc(it.producto_nombre || '—')}${esMuestra ? ' <span style="font-size:11px;font-weight:700;color:#6a1fc9">🎁 Muestra</span>' : ''}${tieneDescuento ? ` <span style="font-size:11px;font-weight:700;color:#e65100;background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;padding:1px 6px" title="Esta línea tuvo un descuento del proveedor">🏷️ -${descPct.toFixed(1)}% dto.</span>` : ''}</td>
+              <td style="padding:8px 10px">
+                <div>${esc(it.producto_nombre || '—')}${esMuestra ? ' <span style="font-size:11px;font-weight:700;color:#6a1fc9">🎁 Muestra</span>' : ''}${tieneDescuento ? ` <span style="font-size:11px;font-weight:700;color:#e65100;background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;padding:1px 6px" title="Esta línea tuvo un descuento del proveedor">🏷️ -${descPct.toFixed(1)}% dto.</span>` : ''}</div>
+                ${costoVarHtml}
+              </td>
               <td style="padding:8px 10px;text-align:right">${it.cantidad}</td>
               <td style="padding:8px 10px;color:#607080">${esc(it.unidad_compra || 'Unidad')}</td>
               <td style="padding:8px 10px;text-align:right">${tieneDescuento ? `
