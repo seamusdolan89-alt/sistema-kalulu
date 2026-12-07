@@ -89,15 +89,25 @@ const Ordenes = (() => {
   /**
    * Genera una orden de compra en estado 'borrador' para un proveedor.
    *
-   * Incluye todos los productos del proveedor cuyo stock efectivo
-   * sea <= stock_minimo. El stock efectivo considera el grupo de
-   * sustitutos para no pedir productos innecesariamente.
+   * Por defecto incluye solo los productos del proveedor cuyo stock
+   * efectivo sea <= stock_minimo (y no estén en pausa de reposición).
+   * El stock efectivo considera el grupo de sustitutos para no pedir
+   * productos innecesariamente.
+   *
+   * Con opts.todosLosProductos, trae TODOS los productos activos del
+   * proveedor (incluidos los pausados y los que ya tienen stock de
+   * sobra) para poder revisar su comportamiento completo — ventas,
+   * vencimientos, stock — desde esta misma pantalla. Los que ya tienen
+   * stock suficiente entran con cantidad sugerida 0 (no se les fuerza
+   * un pedido, el usuario decide fila por fila si pide algo).
    *
    * @param {string} proveedorId
    * @param {string} sucursalId
+   * @param {{todosLosProductos?: boolean}} [opts]
    * @returns {{ success: boolean, ordenId: string|null, itemCount: number, message?: string }}
    */
-  function generarOrdenCompra(proveedorId, sucursalId) {
+  function generarOrdenCompra(proveedorId, sucursalId, opts = {}) {
+    const todos = !!opts.todosLosProductos;
     const user = window.SGA_Auth.getCurrentUser();
 
     // 1. Obtener todos los productos del proveedor (principal o alternativo)
@@ -137,15 +147,17 @@ const Ordenes = (() => {
 
       // Reposicion pausada a proposito. La fecha se evalua aca, al generar: si
       // ya vencio, el producto vuelve a sugerirse solo, sin que nada tenga que
-      // haber corrido antes a limpiar la bandera.
-      if (db().pausaVigente(prod)) continue;
+      // haber corrido antes a limpiar la bandera. En modo "todos" se ignora:
+      // el objetivo ahi es revisar el catalogo completo, no decidir que pedir.
+      if (!todos && db().pausaVigente(prod)) continue;
 
       // El stock y el minimo son del grupo entero: da igual cual de los
       // sustitutos tengas en la gondola, cubren la misma necesidad.
       const stockAct = stockEfectivo(refId, sucursalId);
       const stockMin = prod.stock_minimo || 0;
+      const necesitaReposicion = stockAct - stockMin <= 0;
 
-      if (stockAct - stockMin > 0) continue;  // stock suficiente, no pedir
+      if (!todos && !necesitaReposicion) continue;  // stock suficiente, no pedir
 
       // A cual se le pide: la referencia si es de este proveedor y, si no, el
       // producto del grupo que este proveedor si vende. Antes se pedia siempre
@@ -156,7 +168,7 @@ const Ordenes = (() => {
       if (!aPedir) continue;
 
       // Ese miembro en particular puede estar pausado aunque el grupo no lo este.
-      if (pedidoId !== refId && db().pausaVigente(aPedir)) continue;
+      if (!todos && pedidoId !== refId && db().pausaVigente(aPedir)) continue;
 
       // Las ventas y los dias sin stock se miran sobre la referencia, sumando
       // TODO el grupo (ventasGrupoUltimos): son la demanda del grupo, que es
@@ -165,7 +177,9 @@ const Ordenes = (() => {
       const v6m    = ventasGrupoUltimos(refId, 180);
       const diasSS = diasSinStock(idsDelGrupo(refId));
 
-      const cantPedido = aPedir.cant_pedido || 0;
+      // Si ya tiene stock de sobra, en modo "todos" igual entra a la orden
+      // (para poder revisarlo) pero sin sugerir pedirle nada.
+      const cantPedido = necesitaReposicion ? (aPedir.cant_pedido || 0) : 0;
 
       items.push({
         productoId:       pedidoId,
@@ -187,7 +201,9 @@ const Ordenes = (() => {
         success: true,
         ordenId: null,
         itemCount: 0,
-        message: 'No hay productos que necesiten reposición para este proveedor.',
+        message: todos
+          ? 'Este proveedor no tiene productos activos.'
+          : 'No hay productos que necesiten reposición para este proveedor.',
       };
     }
 
@@ -267,6 +283,7 @@ const Ordenes = (() => {
              pr.costo AS prod_costo,
              pr.pedido_unidad AS prod_pedido_unidad,
              pr.pedido_unidades_por_paquete AS prod_pedido_upp,
+             pr.pausa_reposicion, pr.pausa_reposicion_hasta,
              (SELECT codigo FROM codigos_barras
               WHERE producto_id = oi.producto_id AND es_principal = 1 LIMIT 1) AS codigo_barras
       FROM orden_compra_items oi
@@ -746,7 +763,12 @@ const Ordenes = (() => {
       const diasCls = esLibre || dias == null ? '' : (dias === 0 ? 'ord-dias-ok' : dias <= 5 ? 'ord-dias-warn' : 'ord-dias-crit');
       const cantFinal = it.cantidad_final != null ? it.cantidad_final : it.cantidad_sugerida;
       const unidad    = it.unidad_pedida || it.prod_pedido_unidad || 'unidad';
-      const nombre    = nombreItem(it) + (esLibre ? ' <span class="ord-tag-libre" title="No está en el catálogo — se pidió como novedad">nuevo</span>' : '');
+      // Pausado se evalúa en vivo (no al generar la orden): si lo pausaron/despausaron
+      // después, la etiqueta tiene que reflejar el estado actual del producto.
+      const pausado   = !esLibre && db().pausaVigente(it);
+      const nombre    = nombreItem(it)
+        + (esLibre ? ' <span class="ord-tag-libre" title="No está en el catálogo — se pidió como novedad">nuevo</span>' : '')
+        + (pausado ? ' <span class="ord-tag-pausado" title="Tiene la reposición pausada — por eso no se sugiere solo">PAUSADO</span>' : '');
 
       // Grupo de sustitutos: stock/ventas de la fila son los del grupo entero
       // (ver stockEfectivo arriba) — se marcan en negrita y sus numeros abren
@@ -1999,14 +2021,23 @@ const Ordenes = (() => {
     `, [sucId]);
 
     const body = ge('ord-generar-body');
+    const todosRowHtml = `
+      <label class="ord-generar-todos-row">
+        <input type="checkbox" id="ord-generar-todos">
+        <span>
+          <strong>Traer todos los productos del proveedor</strong><br>
+          <span class="ord-generar-todos-hint">Incluye también los que ya tienen stock suficiente (sugeridos en 0) y los pausados, para revisar ventas, vencimientos y stock de todo su catálogo. Si no se marca, solo trae lo que necesita reposición, como siempre.</span>
+        </span>
+      </label>`;
+
     if (!proveedores.length) {
       body.innerHTML = '<p style="color:#8090a0;text-align:center;padding:20px 0">No hay proveedores activos.</p>';
     } else {
-      body.innerHTML = proveedores.map(p => {
+      body.innerHTML = todosRowHtml + proveedores.map(p => {
         const esHoy = p.order_day === todayWd && !p.tiene_orden_hoy;
         const dayLabel = p.order_day != null ? DIAS_SEMANA[p.order_day] : '';
         return `<label class="ord-prov-item${esHoy ? ' today' : ''}">
-          <input type="checkbox" value="${esc(p.id)}" ${esHoy ? 'checked' : ''}>
+          <input type="checkbox" class="ord-prov-check" value="${esc(p.id)}" ${esHoy ? 'checked' : ''}>
           <span class="ord-prov-name">${esc(p.razon_social)}</span>
           ${dayLabel ? `<span class="ord-prov-day">📅 ${dayLabel}</span>` : ''}
           ${p.tiene_orden_hoy ? '<span style="font-size:11px;color:#607080">Ya tiene orden hoy</span>' : ''}
@@ -2018,16 +2049,17 @@ const Ordenes = (() => {
   }
 
   function ejecutarGenerar() {
-    const checks = ge('ord-generar-body').querySelectorAll('input[type=checkbox]:checked');
+    const checks = ge('ord-generar-body').querySelectorAll('input.ord-prov-check:checked');
     const ids = [...checks].map(c => c.value);
     if (!ids.length) { showToast('Seleccioná al menos un proveedor', 'error'); return; }
 
+    const todosLosProductos = ge('ord-generar-todos')?.checked || false;
     const sucId = ui.user.sucursal_id;
     const nuevasIds = [];
     const msgs = [];
 
     for (const provId of ids) {
-      const res = generarOrdenCompra(provId, sucId);
+      const res = generarOrdenCompra(provId, sucId, { todosLosProductos });
       if (!res.success) {
         msgs.push(`Error: ${res.message}`);
       } else if (!res.ordenId) {
