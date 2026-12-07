@@ -11,6 +11,10 @@ Sale de precios_historial (lo escribe el trigger sobre productos) con la misma r
 compra (ref_tipo='compras', ref_id=compra.id, origen 'compra') que ya usaba el resaltado de
 precio -- la función ahora devuelve también costos (getCambiosPrecioYCostoDeCompra).
 
+Ajuste (mismo día, viendo la pantalla real): el badge pasa a ir EN LA MISMA LÍNEA que el
+nombre (flex space-between, pegado al borde derecho de la columna) -- no puede agrandar la
+fila -- y sin la palabra "costo" (la flecha + el % ya alcanzan).
+
 Correr (server en :8765):  python tests/e2e/test_operaciones_stock_variacion_costo.py
 """
 import os
@@ -101,21 +105,46 @@ def main():
         def fila(nombre):
             return page.locator("#ops-detalle-body tr.ops-detalle-row", has_text=nombre)
 
-        print("--- Costo Sube Test: flecha roja ▲ +30.0% costo ---")
+        print("--- Costo Sube Test: flecha roja +30.0%, sin la palabra 'costo' en el badge, misma línea que el nombre ---")
         celda = fila("Costo Sube Test").locator("td").first
-        assert "▲" in celda.inner_text() and "+30.0%" in celda.inner_text(), celda.inner_text()
-        color = celda.locator("div", has_text="▲").evaluate("e => getComputedStyle(e).color")
+        badge = celda.locator("span", has_text="▲")
+        texto_badge = badge.inner_text()
+        assert "▲" in texto_badge and "+30.0%" in texto_badge, texto_badge
+        assert "costo" not in texto_badge.lower(), f"BUG: el badge no debería decir 'costo', alcanza con la flecha y el %: {texto_badge!r}"
+        color = badge.evaluate("e => getComputedStyle(e).color")
         assert color == "rgb(198, 40, 40)", f"Esperaba rojo (#c62828), dio {color}"
-        titulo = celda.locator("div", has_text="▲").get_attribute("title")
+        titulo = badge.get_attribute("title")
         assert "100" in titulo and "130" in titulo, titulo
-        print(f"OK - {celda.inner_text()!r} color={color}")
+        # Misma línea que el nombre: alineados por línea de base (no uno debajo del
+        # otro) -- el badge usa una fuente más chica, así que su "y" no coincide exacto
+        # con la del nombre, pero sus rangos verticales se tienen que superponer.
+        nombre = celda.locator(".ops-prod-nombre")
+        box_nombre, box_badge = nombre.bounding_box(), badge.bounding_box()
+        solapan = box_badge["y"] < box_nombre["y"] + box_nombre["height"] and box_nombre["y"] < box_badge["y"] + box_badge["height"]
+        assert solapan, f"BUG: el badge tiene que estar en la MISMA línea que el nombre: {box_nombre} vs {box_badge}"
+        # Pegado al borde derecho de la columna (flex space-between), no inmediatamente
+        # después del nombre.
+        cont = celda.locator("div").first
+        box_cont = cont.bounding_box()
+        assert abs((box_cont["x"] + box_cont["width"]) - (box_badge["x"] + box_badge["width"])) < 2, \
+            f"BUG: el badge no está pegado al borde derecho de la columna: {box_cont} vs {box_badge}"
+        print(f"OK - badge={texto_badge!r} color={color}")
 
-        print("--- Costo Baja Test: flecha verde ▼ -20.0% costo ---")
+        print("--- La fila con badge NO es más alta que una fila sin badge ---")
+        alto_con_badge = fila("Costo Sube Test").bounding_box()["height"]
+        alto_sin_badge = fila("Costo Igual Test").bounding_box()["height"]
+        assert abs(alto_con_badge - alto_sin_badge) < 2, \
+            f"BUG: el badge agranda la fila: con={alto_con_badge} sin={alto_sin_badge}"
+        print(f"OK - alto con badge={alto_con_badge} alto sin={alto_sin_badge}")
+
+        print("--- Costo Baja Test: flecha verde -20.0% ---")
         celda = fila("Costo Baja Test").locator("td").first
-        assert "▼" in celda.inner_text() and "-20.0%" in celda.inner_text(), celda.inner_text()
-        color = celda.locator("div", has_text="▼").evaluate("e => getComputedStyle(e).color")
+        badge = celda.locator("span", has_text="▼")
+        texto_badge = badge.inner_text()
+        assert "▼" in texto_badge and "-20.0%" in texto_badge, texto_badge
+        color = badge.evaluate("e => getComputedStyle(e).color")
         assert color == "rgb(46, 125, 50)", f"Esperaba verde (#2e7d32), dio {color}"
-        print(f"OK - {celda.inner_text()!r} color={color}")
+        print(f"OK - badge={texto_badge!r} color={color}")
 
         print("--- Costo Igual Test: sin variación, no muestra nada ---")
         celda = fila("Costo Igual Test").locator("td").first

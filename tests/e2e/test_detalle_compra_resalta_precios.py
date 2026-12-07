@@ -117,8 +117,11 @@ def abrir_detalle(page, compra_id):
 
 
 def resaltados(page):
+    # El nombre va en su propio <span class="ops-prod-nombre"> (no cells[0].innerText a
+    # secas): esa celda también puede traer, en la misma línea, el badge de variación de
+    # costo (7/12/2026, a la derecha de la columna) -- aislarlo por clase evita que se cuele.
     return sorted(page.evaluate("""() => [...document.querySelectorAll('#ops-detalle-body tr.ops-precio-cambiado')]
-        .map(tr => tr.cells[0].innerText.trim().split('\\n')[0])"""))
+        .map(tr => tr.querySelector('.ops-prod-nombre').childNodes[0].textContent.trim())"""))
 
 
 def cambiar_sin_referencia(page, prod_id, precio):
