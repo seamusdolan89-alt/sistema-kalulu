@@ -11,7 +11,7 @@ import Familia from './familia.js';
 // Unica via de impresion de etiquetas (marca "ultima impresion"): la usa "Bajas de Precio".
 import Etiquetas from './etiquetas.js';
 import CodigosProveedor from './codigos_proveedor.js';
-import * as ControlStockInforme from './control_stock_informe.js?v=1';
+import * as ControlStockInforme from './control_stock_informe.js?v=2';
 import Impresion from './impresion.js';
 
 const Informes = (() => {

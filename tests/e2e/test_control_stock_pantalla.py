@@ -37,6 +37,9 @@ PREPARAR = """(suc) => {
   alta('zb', 'ZZ Gaseosa Cola', '7790000000028', 5, 50, 900, 'cat-z');
   alta('zc', 'ZZ Gaseosa Lima', '7790000000035', 8, 50, 900, 'cat-z');
   alta('zd', 'ZZ Yerba', '7790000000042', 3, 20, 5000, null);
+  // categoría cargada dos veces: el filtro tiene que mostrar una sola
+  db.run("INSERT INTO categorias (id, nombre, sync_status, updated_at) VALUES ('cat-z2', 'zz bebidas ', 'pending', ?)", [ts]);
+  db.run("UPDATE productos SET categoria_id = 'cat-z2' WHERE id = 'zc'");
   window.SGA_GruposSustitutos.agruparConReferencia(['zc'], 'zb');
   db.run("INSERT INTO compras_pausadas (id, sucursal_id, snapshot, created_at, updated_at) VALUES ('p1', ?, ?, ?, ?)",
     [suc, JSON.stringify({ items: [{ productoId: 'zd', cantidad: 6 }] }), ts, ts]);
@@ -57,7 +60,7 @@ def main():
 
         js = page.evaluate
         suc = js("() => window.SGA_Auth.getCurrentUser().sucursal_id || '1'")
-        js("async () => { await import('/js/modules/grupos_sustitutos.js'); await import('/js/modules/control_stock_motor.js?v=1'); }")
+        js("async () => { await import('/js/modules/grupos_sustitutos.js'); await import('/js/modules/control_stock_motor.js?v=2'); }")
         js(PREPARAR, suc)
 
         stock = lambda pid: js("([p, s]) => window.SGA_ControlStock.stockActual(p, s)", [pid, suc])
@@ -76,7 +79,7 @@ def main():
 
         page.goto(f"{BASE_URL}/index.html#control_stock")
         page.wait_for_selector("#cs-scan")
-        js("async () => { await import('/js/modules/control_stock_motor.js?v=1'); }")
+        js("async () => { await import('/js/modules/control_stock_motor.js?v=2'); }")
 
         # 1
         escanear("7790000000011")
@@ -169,9 +172,10 @@ def main():
         page.fill("#cs-min", "")
         page.fill("#cs-max", "")
         page.click('[data-multi="categorias"] summary')
-        page.check('[data-multi="categorias"] input[value="cat-z"]')
+        assert page.locator('[data-multi="categorias"] label', has_text="ZZ Bebidas").count() == 1
+        page.check('[data-multi="categorias"] input[value="zz bebidas"]')
         assert fila("za").count() and fila("zb").count() and not fila("zd").count()
-        page.uncheck('[data-multi="categorias"] input[value="cat-z"]')
+        page.uncheck('[data-multi="categorias"] input[value="zz bebidas"]')
         page.click('[data-multi="categorias"] summary')
         page.check("#cs-solo")
         assert visibles() == ["za", "zb", "zd"]
@@ -211,6 +215,14 @@ def main():
         boton_modal("Aprobar y ajustar")
         assert [stock(x) for x in ("za", "zb", "zc", "zd")] == [10, 4, 6, 1]
         assert "No hay conteos pendientes" in page.locator("#cs-body").inner_text()
+        vista = page.frame_locator("#cs-informe-vista").locator("body")
+        vista.wait_for()
+        assert "ZZ Yerba" in vista.inner_text() and "Productos contados" in vista.inner_text()
+        js("() => { window.__pdf = null; window.SGA_Impresion.imprimirHTML = h => { window.__pdf = h; return Promise.resolve(); }; }")
+        page.click('[data-rev="pdf"]')
+        assert "ZZ Yerba" in js("() => window.__pdf")
+        assert vista.inner_text().lower().count("zz bebidas") == 1, "categoria repetida en el informe"
+        foto("8-informe-revision")
         page.click('[data-tab="contar"]')
         page.select_option("#cs-ultimo", "nunca")
         assert not fila("za").count() and not fila("zd").count()
@@ -231,6 +243,22 @@ def main():
         panel = page.locator(".cs-panel").inner_text()
         assert "No coincide" in panel and "10" not in panel, panel
         foto("6-ciego")
+
+        # modo empleado, con un admin logueado
+        js("() => { window.SGA_Permisos.can = () => true; location.hash = '#inicio'; }")
+        page.wait_for_selector("#cs-root", state="detached")
+        js("() => { location.hash = '#control_stock'; }")
+        page.wait_for_selector("#cs-modo")
+        page.click("#cs-modo")
+        assert "Stock sistema" not in page.locator("#cs-tabla").inner_text()
+        assert not page.locator('[data-tab="revision"]').is_visible()
+        page.fill("#cs-scan", "gaseosa")
+        page.wait_for_selector("#cs-dd .sri")
+        assert "Stock" not in page.locator("#cs-dd").inner_text()
+        page.press("#cs-scan", "Escape")
+        page.click("#cs-modo")
+        assert "Stock sistema" in page.locator("#cs-tabla").inner_text()
+        assert page.locator('[data-tab="revision"]').is_visible()
         print("OK 8: conteo a ciegas")
 
         assert js("() => window.SGA_DB.verificarIntegridadStock()") == []
@@ -247,7 +275,7 @@ def main():
         texto = page.locator("#inf-results").inner_text()
         for esperado in ("Productos contados", "Faltante a costo", "Por categoría", "ZZ Yerba", "ZZ Bebidas"):
             assert esperado.lower() in texto.lower(), (esperado, texto[:1500])
-        d = js("""async (s) => { const M = await import('/js/modules/control_stock_informe.js?v=1');
+        d = js("""async (s) => { const M = await import('/js/modules/control_stock_informe.js?v=2');
           const r = M.analizar({ sucursalId: s, desde: '2000-01-01', hasta: '2100-01-01' });
           return { resumen: r.resumen, cob: r.cobertura[0].productos, tandas: r.tandas.length }; }""", suc)
         r = d["resumen"]
