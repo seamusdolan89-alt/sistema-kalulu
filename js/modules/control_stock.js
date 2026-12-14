@@ -7,7 +7,7 @@
  *
  * Las reglas viven en control_stock_motor.js; acá no se escribe SQL sobre sus tablas.
  */
-import Motor from './control_stock_motor.js?v=2';
+import Motor from './control_stock_motor.js?v=3';
 import Buscador from './buscador_productos.js?v=4';
 import Grupos from './grupos_sustitutos.js?v=2';
 import { analizar, documento } from './control_stock_informe.js?v=2';
@@ -33,6 +33,7 @@ const ControlStock = (() => {
   function cargarDatos() {
     const productos = db().query(`
       SELECT p.id, p.nombre, p.activo, p.categoria_id, p.proveedor_principal_id, p.precio_venta,
+             p.unidad_compra, p.unidades_por_paquete_compra,
              (SELECT codigo FROM codigos_barras WHERE producto_id = p.id ORDER BY es_principal DESC LIMIT 1) AS codigo,
              COALESCE(s.cantidad, 0) AS stock
       FROM productos p
@@ -104,6 +105,29 @@ const ControlStock = (() => {
     if (p) p.stock = Motor.stockActual(id, st.suc);
   }
 
+  // ── Packs y ubicaciones ──────────────────────────────────────────────────
+  function detalleDe(item) {
+    // Si el admin corrigió la cantidad en Revisión, el detalle viejo ya no la explica.
+    if (!item || item.contado_original != null) return [];
+    try { return JSON.parse(item.desglose || '[]'); } catch (e) { return []; }
+  }
+  const porUbicacion = item => detalleDe(item).some(d => d.ubicacion_id);
+
+  /** Lo ya contado repartido en packs + sueltas, con las unidades por pack de hoy. */
+  function bultosDe(item, pres) {
+    const packs = detalleDe(item).reduce((s, d) => s + (d.por_pack === pres.porPack ? d.packs : 0), 0);
+    return { packs, sueltas: Math.round((item.stock_contado - packs * pres.porPack) * 1000) / 1000 };
+  }
+
+  function textoDetalle(item) {
+    return detalleDe(item).map(d => {
+      const cant = !d.por_pack ? num(d.cantidad)
+        : [d.packs ? `${num(d.packs)} ${d.unidad} ×${num(d.por_pack)}` : '', d.sueltas ? `${num(d.sueltas)} sueltas` : '']
+          .filter(Boolean).join(' + ') || '0';
+      return d.nombre ? `${d.nombre}: ${cant}` : cant;
+    }).join(' · ');
+  }
+
   // ── Filtros ──────────────────────────────────────────────────────────────
   function cumple(p) {
     const f = st.filtros;
@@ -151,6 +175,16 @@ const ControlStock = (() => {
       if (item.delta === 0) dif = '<span class="ok">✔ OK</span>';
       else dif = `<span class="mal">${st.verSistema ? conSigno(item.delta) : 'No coincide'}</span>`;
     }
+    const pres = Motor.presentacion(p);
+    const aria = `aria-label="Stock contado de ${esc(p.nombre)}"`;
+    let campo = `<input class="cs-qty" inputmode="decimal" autocomplete="off" ${aria} value="${item ? item.stock_contado : ''}">`;
+    if (pres) {
+      const b = item ? bultosDe(item, pres) : null;
+      campo = `<span class="cs-bultos"><input class="cs-pack" inputmode="decimal" autocomplete="off" aria-label="${esc(pres.unidad)} cerrados de ${esc(p.nombre)}" value="${b ? b.packs : ''}">
+        <small>${esc(pres.unidad)} ×${num(pres.porPack)}</small> +
+        <input class="cs-qty" inputmode="decimal" autocomplete="off" ${aria} value="${b ? b.sueltas : ''}"> <small>sueltas</small>
+        <b class="cs-eq" data-factor="${pres.porPack}">${item ? `= ${num(item.stock_contado)}` : ''}</b></span>`;
+    }
     const sistema = st.verSistema
       ? `<td class="n cs-sistema">${num(p.stock)} <button class="cs-btn" data-acc="refrescar" title="Actualizar stock" aria-label="Actualizar stock" tabindex="-1">⟳</button>${item && item.stock_sistema !== p.stock ? `<br><small class="cs-alcontar">al contar: ${num(item.stock_sistema)}</small>` : ''}</td>`
       : '';
@@ -159,11 +193,11 @@ const ControlStock = (() => {
         <td>${esc(p.codigo || '')}</td>
         <td class="cs-desc">${esRef ? `<button class="cs-exp" data-acc="expandir" aria-label="Ver grupo">${st.expandidos.has(unidad.id) ? '−' : '+'}</button>` : ''}<span class="cs-nombre">${esc(p.nombre)}</span>${p.activo ? '' : '<span class="cs-tag">inactivo</span>'}${pausada ? '<span class="cs-tag pausada">en compra pausada</span>' : ''}${otra ? '<span class="cs-tag pend">pendiente de revisión</span>' : ''}${st.verSistema && st.orden === 'sugeridos' && st.prioridad?.get(p.id)?.motivo ? `<span class="cs-tag cs-motivo">${st.prioridad.get(p.id).motivo}</span>` : ''}</td>
         ${sistema}
-        <td class="n"><input class="cs-qty" inputmode="decimal" autocomplete="off" aria-label="Stock contado de ${esc(p.nombre)}" value="${item ? item.stock_contado : ''}"></td>
+        <td class="n">${campo}</td>
         <td class="n cs-dif">${dif}</td>
         <td class="n">
           <button class="cs-btn pri" data-acc="confirmar" title="Confirmar" aria-label="Confirmar conteo">✔</button>
-          ${st.ubicaciones.length ? '<button class="cs-btn" data-acc="desglosar">Desglosar</button>' : ''}
+          <button class="cs-btn" data-acc="desglosar" title="Contar por ubicación (góndola, depósito…)">Desglosar</button>
         </td>
       </tr>${filaPanel(p)}`;
   }
@@ -180,12 +214,27 @@ const ControlStock = (() => {
         <button class="cs-btn" data-acc="recontar">Volver a contar</button>
         <button class="cs-btn pri" data-acc="aceptar">Confirmar diferencia</button></div></td></tr>`;
     }
-    const previo = st.enTanda.get(p.id);
-    let guardado = [];
-    try { guardado = JSON.parse(previo?.desglose || '[]'); } catch (e) { guardado = []; }
+    if (!st.ubicaciones.length) {
+      return `<tr class="cs-panel"><td colspan="${cols}"><div class="cs-panel-fila">
+        ${st.puedeRevisar
+          ? `<span>Todavía no hay ubicaciones cargadas.</span>
+             <button class="cs-btn pri" data-acc="crear-ubicaciones">Crear Góndola y Depósito</button>`
+          : '<span>Todavía no hay ubicaciones cargadas: las crea el administrador.</span>'}
+        <button class="cs-btn" data-acc="recontar">Cancelar</button></div></td></tr>`;
+    }
+    const guardado = detalleDe(st.enTanda.get(p.id));
+    const pres = Motor.presentacion(p);
+    const input = (u, campo, factor, etiqueta) => {
+      const g = guardado.find(x => x.ubicacion_id === u.id);
+      const v = !g ? '' : campo === 'cantidad' ? g.cantidad
+        : g.por_pack === pres.porPack ? g[campo] : campo === 'sueltas' ? g.cantidad : 0;
+      return `<input inputmode="decimal" autocomplete="off" data-ubic="${esc(u.id)}" data-campo="${campo}" data-factor="${factor}" aria-label="${esc(etiqueta)}" value="${v}">`;
+    };
     return `<tr class="cs-panel"><td colspan="${cols}"><div class="cs-panel-fila">
-      ${st.ubicaciones.map(u => `<label class="cs-ubic">${esc(u.nombre)}
-        <input inputmode="decimal" autocomplete="off" data-ubic="${esc(u.id)}" value="${guardado.find(g => g.ubicacion_id === u.id)?.cantidad ?? ''}"></label>`).join('')}
+      ${st.ubicaciones.map(u => pres
+        ? `<span class="cs-ubic"><b>${esc(u.nombre)}</b> ${input(u, 'packs', pres.porPack, `${u.nombre}: ${pres.unidad}`)}
+           <small>${esc(pres.unidad)} ×${num(pres.porPack)}</small> + ${input(u, 'sueltas', 1, `${u.nombre}: sueltas`)} <small>sueltas</small></span>`
+        : `<label class="cs-ubic">${esc(u.nombre)} ${input(u, 'cantidad', 1, u.nombre)}</label>`).join('')}
       <span>Total: <b id="cs-total">0</b></span>
       <button class="cs-btn pri" data-acc="confirmar-desglose">Confirmar</button>
       <button class="cs-btn" data-acc="recontar">Cancelar</button></div></td></tr>`;
@@ -338,7 +387,7 @@ const ControlStock = (() => {
     if (cabeza !== id) st.expandidos.add(cabeza);
     refrescarStock(id);
     const item = st.enTanda.get(id);
-    if (item?.desglose && st.ubicaciones.length) st.panel = { tipo: 'desglose', prodId: id };
+    if (porUbicacion(item) && st.ubicaciones.length) st.panel = { tipo: 'desglose', prodId: id };
     renderTabla();
     enfocar(id);
   }
@@ -348,8 +397,8 @@ const ControlStock = (() => {
     if (!tr) return;
     tr.scrollIntoView({ block: 'center' });
     const panel = tr.nextElementSibling;
-    const input = st.panel?.tipo === 'desglose' && st.panel.prodId === id
-      ? panel.querySelector('input[data-ubic]') : tr.querySelector('.cs-qty');
+    const input = (st.panel?.tipo === 'desglose' && st.panel.prodId === id && panel.querySelector('input[data-ubic]'))
+      || tr.querySelector('.cs-pack') || tr.querySelector('.cs-qty');
     input.focus();
     input.select();
   }
@@ -382,17 +431,30 @@ const ControlStock = (() => {
   async function confirmar(id, desglose) {
     const p = st.prods.get(id);
     const tr = fila(id);
-    let contado = null;
+    const pres = Motor.presentacion(p);
+    const vacio = v => String(v ?? '').trim() === '';
+    const valida = v => vacio(v) || leerNumero(v) >= 0;
+    const aNumero = v => vacio(v) ? 0 : leerNumero(v);
+    const unidades = d => pres ? d.packs * pres.porPack + d.sueltas : d.cantidad;
+    let contado = null, bultos = null;
     if (desglose) {
-      if (desglose.some(d => String(d.cantidad).trim() === '' || !(leerNumero(d.cantidad) >= 0))) {
-        return aviso('Completá todas las ubicaciones (0 si no hay).');
-      }
-      desglose = desglose.map(d => ({ ubicacionId: d.ubicacionId, cantidad: leerNumero(d.cantidad) }));
-      contado = desglose.reduce((s, d) => s + d.cantidad, 0);
+      const incompleta = d => pres
+        ? (vacio(d.packs) && vacio(d.sueltas)) || !valida(d.packs) || !valida(d.sueltas)
+        : vacio(d.cantidad) || !valida(d.cantidad);
+      if (desglose.some(incompleta)) return aviso('Completá todas las ubicaciones (0 si no hay).');
+      desglose = desglose.map(d => pres
+        ? { ubicacionId: d.ubicacionId, packs: aNumero(d.packs), sueltas: aNumero(d.sueltas) }
+        : { ubicacionId: d.ubicacionId, cantidad: aNumero(d.cantidad) });
+      contado = desglose.reduce((s, d) => s + unidades(d), 0);
     } else {
-      const v = tr.querySelector('.cs-qty').value.trim();
-      if (v === '' || !(leerNumero(v) >= 0)) { aviso('Ingresá la cantidad contada.'); return enfocar(id); }
-      contado = leerNumero(v);
+      const packs = tr.querySelector('.cs-pack')?.value ?? '';
+      const sueltas = tr.querySelector('.cs-qty').value;
+      if ((vacio(packs) && vacio(sueltas)) || !valida(packs) || !valida(sueltas)) {
+        aviso('Ingresá la cantidad contada.');
+        return enfocar(id);
+      }
+      if (pres) bultos = { packs: aNumero(packs), sueltas: aNumero(sueltas) };
+      contado = bultos ? unidades(bultos) : aNumero(sueltas);
     }
 
     // Ya contado en esta tanda: ¿es otra ubicación (sumar) o una corrección (reemplazar)?
@@ -403,11 +465,23 @@ const ControlStock = (() => {
       if (!que) return enfocar(id);
       if (que === 'sumar') {
         contado += previo.stock_contado;
-        let antes = [];
-        try { antes = JSON.parse(previo.desglose || '[]'); } catch (e) { antes = []; }
-        desglose = desglose && antes.length
-          ? desglose.map(d => ({ ...d, cantidad: d.cantidad + (antes.find(a => a.ubicacion_id === d.ubicacionId)?.cantidad || 0) }))
-          : null;
+        // El detalle se suma solo si los dos conteos se hicieron de la misma forma; si no, queda el total.
+        if (desglose) {
+          const antes = detalleDe(previo);
+          desglose = !porUbicacion(previo) ? null : desglose.map(d => {
+            const a = antes.find(x => x.ubicacion_id === d.ubicacionId);
+            if (!a) return d;
+            if (!pres) return { ...d, cantidad: d.cantidad + a.cantidad };
+            const igual = a.por_pack === pres.porPack;
+            return { ...d, packs: d.packs + (igual ? a.packs : 0), sueltas: d.sueltas + (igual ? a.sueltas : a.cantidad) };
+          });
+        } else if (bultos) {
+          if (porUbicacion(previo)) bultos = null;
+          else {
+            const a = bultosDe(previo, pres);
+            bultos = { packs: bultos.packs + a.packs, sueltas: bultos.sueltas + a.sueltas };
+          }
+        }
       }
     }
 
@@ -424,12 +498,17 @@ const ControlStock = (() => {
 
     refrescarStock(id);
     const sistema = p.stock + vendidoDespues;
-    const datos = { contado, desglose, vendidoDespues };
+    const datos = { contado, desglose, bultos, vendidoDespues };
     if (Math.abs(contado - sistema) > 1e-9) {
       st.panel = { tipo: 'diferencia', prodId: id, sistema, contado, datos };
       renderTabla();
-      fila(id).querySelector('.cs-qty').value = contado;
-      fila(id).nextElementSibling.querySelector('[data-acc="aceptar"]').focus();
+      const actual = fila(id);
+      if (pres) {
+        actual.querySelector('.cs-pack').value = bultos ? bultos.packs : '';
+        actual.querySelector('.cs-qty').value = bultos ? bultos.sueltas : contado;
+        actual.querySelector('.cs-eq').textContent = `= ${num(contado)}`;
+      } else actual.querySelector('.cs-qty').value = contado;
+      actual.nextElementSibling.querySelector('[data-acc="aceptar"]').focus();
       return;
     }
     guardar(id, datos);
@@ -452,9 +531,21 @@ const ControlStock = (() => {
   function recontar(id) {
     st.panel = null;
     renderTabla();
-    const input = fila(id).querySelector('.cs-qty');
-    input.value = '';
-    input.focus();
+    const tr = fila(id);
+    tr.querySelectorAll('.cs-pack, .cs-qty').forEach(i => { i.value = ''; });
+    const eq = tr.querySelector('.cs-eq');
+    if (eq) eq.textContent = '';
+    (tr.querySelector('.cs-pack') || tr.querySelector('.cs-qty')).focus();
+  }
+
+  function crearUbicaciones(id) {
+    // Id fijo: si se crean en las dos compus antes de sincronizar, no quedan duplicadas.
+    Motor.guardarUbicacion({ id: `ubic:${st.suc}:gondola`, sucursalId: st.suc, nombre: 'Góndola', orden: 1 });
+    Motor.guardarUbicacion({ id: `ubic:${st.suc}:deposito`, sucursalId: st.suc, nombre: 'Depósito', orden: 2 });
+    window.SGA_Sync?.pushPending?.();
+    cargarConteos();
+    renderTabla();
+    enfocar(id);
   }
 
   // En modo empleado no se muestran el stock ni la Revisión.
@@ -485,13 +576,21 @@ const ControlStock = (() => {
     renderTabla();
   }
 
-  const leerDesglose = panel => [...panel.querySelectorAll('input[data-ubic]')]
-    .map(i => ({ ubicacionId: i.dataset.ubic, cantidad: i.value }));
+  function leerDesglose(panel) {
+    const porId = new Map();
+    panel.querySelectorAll('input[data-ubic]').forEach(i => {
+      const d = porId.get(i.dataset.ubic) || { ubicacionId: i.dataset.ubic };
+      d[i.dataset.campo] = i.value;
+      porId.set(i.dataset.ubic, d);
+    });
+    return [...porId.values()];
+  }
 
   function sumarDesglose() {
     const total = ge('cs-total');
     if (!total) return;
-    total.textContent = num(leerDesglose(total.closest('tr')).reduce((s, d) => s + (leerNumero(d.cantidad) || 0), 0));
+    total.textContent = num([...total.closest('tr').querySelectorAll('input[data-ubic]')]
+      .reduce((s, i) => s + (leerNumero(i.value) || 0) * Number(i.dataset.factor), 0));
   }
 
   // ── Revisión ─────────────────────────────────────────────────────────────
@@ -519,9 +618,11 @@ const ControlStock = (() => {
     const producto = i => st.prods.get(i.producto_id) || { nombre: '(producto eliminado)', codigo: '' };
     const quien = i => `<td>${esc(usuarios.get(i.usuario_id) || '—')}<br><small>${fecha(i.fecha_conteo)}</small></td>`;
 
+    const detalle = i => textoDetalle(i) ? `<small class="cs-detalle">${esc(textoDetalle(i))}</small>` : '';
+
     const filasSin = sin.map(i => `<tr ${i.estado === 'pendiente' ? `data-item="${esc(i.id)}"` : ''}>
       <td>${esc(producto(i).codigo || '')}</td><td>${esc(producto(i).nombre)}</td>
-      <td class="n">${num(i.stock_sistema)}</td><td class="n">${num(i.stock_contado)}</td>${quien(i)}
+      <td class="n">${num(i.stock_sistema)}</td><td class="n">${num(i.stock_contado)}${detalle(i)}</td>${quien(i)}
       <td class="n">${i.estado === 'pendiente'
         ? '<button class="cs-btn" data-rev="descartar" title="Para volver a contarlo">Descartar</button>'
         : '<span class="ok">✔ Verificado</span>'}</td></tr>`).join('');
@@ -540,7 +641,7 @@ const ControlStock = (() => {
         <td class="n">${num(i.stock_sistema)}</td>
         <td class="n">${abierta
           ? `<input class="cs-qty" data-editar inputmode="decimal" value="${i.stock_contado}" aria-label="Stock contado">`
-          : num(i.stock_contado)}</td>
+          : num(i.stock_contado)}${detalle(i)}</td>
         <td class="n mal cs-dif">${conSigno(i.delta)}</td>
         <td class="n cs-valor">${valor(i) == null ? 'sin costo' : plata(valor(i))}</td>${quien(i)}
         <td class="n">${abierta
@@ -676,6 +777,7 @@ const ControlStock = (() => {
     }
     if (acc === 'refrescar') { refrescarStock(id); st.activa = id; renderTabla(); return enfocar(id); }
     if (acc === 'confirmar') return confirmar(id);
+    if (acc === 'crear-ubicaciones') return crearUbicaciones(id);
     if (acc === 'desglosar') { st.panel = { tipo: 'desglose', prodId: id }; st.activa = id; renderTabla(); return enfocar(id); }
     if (acc === 'confirmar-desglose') return confirmar(id, leerDesglose(tr));
     if (acc === 'recontar') return recontar(id);
@@ -696,14 +798,19 @@ const ControlStock = (() => {
       return;
     }
     if (t.closest('tr.cs-panel') && e.key === 'Escape') return recontar(t.closest('tr').previousElementSibling.dataset.id);
-    if (!t.matches('.cs-qty') || t.matches('[data-editar]') || e.key !== 'Enter') return;
+    if (!t.matches('.cs-qty, .cs-pack') || t.matches('[data-editar]') || e.key !== 'Enter') return;
     e.preventDefault();
     const id = t.closest('tr').dataset.id;
     // Si se escaneó otro producto con el cursor parado acá, el código cae en este campo.
     const v = t.value.trim();
     if (/^\d{6,}$/.test(v)) {
       const otro = Buscador.porCodigo(v, { sucursalId: st.suc });
-      if (otro) { t.value = st.enTanda.get(id)?.stock_contado ?? ''; return irA(otro.id); }
+      if (otro) { t.value = t.defaultValue; return irA(otro.id); }
+    }
+    if (t.matches('.cs-pack')) {
+      const sueltas = t.closest('tr').querySelector('.cs-qty');
+      sueltas.focus();
+      return sueltas.select();
     }
     confirmar(id);
   }
@@ -725,7 +832,7 @@ const ControlStock = (() => {
   }
 
   function alEnfocar(e) {
-    if (!e.target.matches('.cs-qty') || e.target.matches('[data-editar]')) return;
+    if (!e.target.matches('.cs-qty, .cs-pack') || e.target.matches('[data-editar]')) return;
     const tr = e.target.closest('tr');
     const id = tr.dataset.id;
     // La fila se actualiza sola al pararse en ella (ventas hechas mientras tanto).
@@ -737,7 +844,15 @@ const ControlStock = (() => {
     tr.classList.add('activa');
   }
 
-  function alEscribir(e) { if (e.target.matches('input[data-ubic]')) sumarDesglose(); }
+  function alEscribir(e) {
+    if (e.target.matches('input[data-ubic]')) return sumarDesglose();
+    const caja = e.target.closest('.cs-bultos');
+    if (!caja) return;
+    const eq = caja.querySelector('.cs-eq');
+    const packs = caja.querySelector('.cs-pack').value, sueltas = caja.querySelector('.cs-qty').value;
+    const total = (leerNumero(packs) || 0) * Number(eq.dataset.factor) + (leerNumero(sueltas) || 0);
+    eq.textContent = packs.trim() || sueltas.trim() ? `= ${num(total)}` : '';
+  }
 
   function cambiarTab(tab) {
     st.tab = tab;

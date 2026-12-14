@@ -13,6 +13,9 @@
  *  - Si después del conteo hubo otro ajuste del producto (rotura, ajuste, otro conteo), hay que
  *    contar de nuevo. Ventas y compras no afectan.
  *  - Ninguna fila se borra.
+ *  - El stock va siempre en unidades de venta. Si se contó en packs, o por ubicación, el detalle
+ *    queda en `desglose`: [{ubicacion_id (null = sin ubicación), nombre, cantidad, packs, sueltas,
+ *    por_pack, unidad}].
  */
 const SGA_ControlStock = (() => {
   const db = () => window.SGA_DB;
@@ -52,6 +55,26 @@ const SGA_ControlStock = (() => {
     return n;
   };
   const redondear = n => Math.round(n * 1000) / 1000;   // kilos con 3 decimales
+
+  // ── Presentación de compra ───────────────────────────────────────────────
+  // El editor de productos no pide "unidades por paquete" en estas: un valor cargado ahí es viejo.
+  const SIN_CONVERSION = ['Unidad', 'Kg', 'Lt'];
+  function presentacion(producto) {
+    const porPack = Number(producto?.unidades_por_paquete_compra) || 0;
+    const unidad = producto?.unidad_compra || 'Unidad';
+    return porPack > 1 && !SIN_CONVERSION.includes(unidad) ? { unidad, porPack } : null;
+  }
+
+  // Lo contado en un lugar: una cantidad suelta, o packs cerrados + unidades sueltas.
+  function parte(d, pres, nombre) {
+    if (!d || (d.packs === undefined && d.sueltas === undefined)) return { cantidad: numero(d?.cantidad, nombre) };
+    if (!pres) throw new Error(`${nombre}: el producto no tiene cargadas las unidades por pack`);
+    const vacio = v => v === '' || v === null || v === undefined;
+    if (vacio(d.packs) && vacio(d.sueltas)) throw new Error(`${nombre}: cantidad inválida`);
+    const packs = numero(vacio(d.packs) ? 0 : d.packs, nombre);
+    const sueltas = numero(vacio(d.sueltas) ? 0 : d.sueltas, nombre);
+    return { cantidad: redondear(packs * pres.porPack + sueltas), packs, sueltas, por_pack: pres.porPack, unidad: pres.unidad };
+  }
 
   // ── Ubicaciones (dónde puede haber stock) ────────────────────────────────
   function ubicaciones(sucursalId, { incluirInactivas = false } = {}) {
@@ -155,33 +178,35 @@ const SGA_ControlStock = (() => {
   }
 
   // Con desglose hay que completar TODAS las ubicaciones activas (0 vale); lo contado es la suma.
-  function validarDesglose(desglose, sucursalId) {
-    const porId = new Map((desglose || []).map(d => [d.ubicacionId, d.cantidad]));
-    return ubicaciones(sucursalId).map(u => ({
-      ubicacion_id: u.id, nombre: u.nombre, cantidad: numero(porId.get(u.id), u.nombre),
-    }));
+  function validarDesglose(desglose, sucursalId, pres) {
+    const porId = new Map((desglose || []).map(d => [d.ubicacionId, d]));
+    return ubicaciones(sucursalId).map(u => ({ ubicacion_id: u.id, nombre: u.nombre, ...parte(porId.get(u.id), pres, u.nombre) }));
   }
 
   /**
    * Registra lo contado de un producto en la tanda.
    * @param {number=} o.contado        no hace falta si viene `desglose`
-   * @param {Array=}  o.desglose       [{ubicacionId, cantidad}] — todas las ubicaciones activas
+   * @param {Array=}  o.desglose       [{ubicacionId, cantidad | packs+sueltas}] — todas las ubicaciones activas
+   * @param {object=} o.bultos         {packs, sueltas} cuando se cuenta por pack sin desglosar
    * @param {number=} o.vendidoDespues unidades vendidas DESPUÉS de contar y antes de cargar
    */
-  function registrarConteo({ tandaId, productoId, sucursalId, usuarioId, contado, desglose, vendidoDespues = 0 }) {
+  function registrarConteo({ tandaId, productoId, sucursalId, usuarioId, contado, desglose, bultos, vendidoDespues = 0 }) {
     const t = tanda(tandaId);
     if (!t || t.estado !== 'abierta') throw new Error('La tanda ya no está abierta');
     if (!productoId) throw new Error('Falta el producto');
 
+    const prod = db().query(
+      'SELECT costo, precio_venta, unidad_compra, unidades_por_paquete_compra FROM productos WHERE id = ?', [productoId])[0] || {};
     let detalle = null;
     if (desglose) {
-      detalle = validarDesglose(desglose, sucursalId);
+      detalle = validarDesglose(desglose, sucursalId, presentacion(prod));
       if (!detalle.length) throw new Error('No hay ubicaciones configuradas');
-      contado = detalle.reduce((s, d) => s + d.cantidad, 0);
+    } else if (bultos) {
+      detalle = [{ ubicacion_id: null, ...parte(bultos, presentacion(prod), 'Stock contado') }];
     }
+    if (detalle) contado = detalle.reduce((s, d) => s + d.cantidad, 0);
     const cant = redondear(numero(contado, 'Stock contado'));
     const sistema = redondear(stockActual(productoId, sucursalId) + numero(vendidoDespues, 'Vendido después'));
-    const prod = db().query('SELECT costo, precio_venta FROM productos WHERE id = ?', [productoId])[0] || {};
     const ts = ahora();
 
     return enLote(() => {
@@ -335,7 +360,7 @@ const SGA_ControlStock = (() => {
 
   return {
     tandasConInforme, prioridades, pendientes, enComprasPausadas,
-    ubicaciones, guardarUbicacion,
+    ubicaciones, guardarUbicacion, presentacion,
     abrirTanda, tandaAbierta, tanda, terminarTanda, itemsDeTanda, item,
     stockActual, ventasRecientes, conteoPendiente, registrarConteo,
     corregirConteo, descartar, necesitaReconteo, aprobar, ultimoControl,

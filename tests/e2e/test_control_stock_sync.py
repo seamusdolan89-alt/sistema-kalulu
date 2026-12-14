@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from sync_sim import Simulador
 
-CARGAR = "async () => { await import('/js/modules/control_stock_motor.js?v=2'); }"
+CARGAR = "async () => { await import('/js/modules/control_stock_motor.js?v=3'); }"
 
 
 def intercambiar(a, b):

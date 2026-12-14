@@ -60,7 +60,7 @@ def main():
 
         js = page.evaluate
         suc = js("() => window.SGA_Auth.getCurrentUser().sucursal_id || '1'")
-        js("async () => { await import('/js/modules/grupos_sustitutos.js'); await import('/js/modules/control_stock_motor.js?v=2'); }")
+        js("async () => { await import('/js/modules/grupos_sustitutos.js'); await import('/js/modules/control_stock_motor.js?v=3'); }")
         js(PREPARAR, suc)
 
         stock = lambda pid: js("([p, s]) => window.SGA_ControlStock.stockActual(p, s)", [pid, suc])
@@ -79,7 +79,7 @@ def main():
 
         page.goto(f"{BASE_URL}/index.html#control_stock")
         page.wait_for_selector("#cs-scan")
-        js("async () => { await import('/js/modules/control_stock_motor.js?v=2'); }")
+        js("async () => { await import('/js/modules/control_stock_motor.js?v=3'); }")
 
         # 1
         escanear("7790000000011")
@@ -148,11 +148,10 @@ def main():
         print("OK 5: venta reciente y compra pausada")
 
         # 6
-        js("([s]) => { const M = window.SGA_ControlStock; M.guardarUbicacion({sucursalId: s, nombre: 'Góndola', orden: 1});"
-           " M.guardarUbicacion({sucursalId: s, nombre: 'Depósito', orden: 2}); }", [suc])
-        page.click('[data-tab="contar"]')
+        # sin ubicaciones cargadas el botón igual está, y deja crearlas ahí mismo
         escanear("7790000000028")
         fila("zb").locator('[data-acc="desglosar"]').click()
+        page.click('[data-acc="crear-ubicaciones"]')
         campos = page.locator(".cs-panel input[data-ubic]")
         campos.nth(0).fill("3")
         campos.nth(0).press("Enter")
@@ -306,6 +305,61 @@ def main():
         assert "ZZ Yerba" in js("() => window.__pdf")
         foto("7-informe")
         print("OK informe: totales, pantalla y PDF")
+
+        # 10: contar por unidad de compra
+        js("([s]) => { const db = window.SGA_DB; db.run(\"INSERT INTO productos (id, nombre, costo, precio_venta, unidad_compra,\""
+           " + \" unidades_por_paquete_compra, activo, sync_status, updated_at) VALUES ('ze','ZZ Cerveza lata',100,200,'Pack',6,1,'pending','2026-01-01')\");"
+           " db.run(\"INSERT INTO codigos_barras (id, producto_id, codigo, es_principal) VALUES ('cb-ze','ze','7790000000059',1)\");"
+           " db.moverStock({productoId: 'ze', sucursalId: s, delta: 20, tipo: 'compra'}); }", [suc])
+        page.goto(f"{BASE_URL}/index.html#control_stock")
+        page.wait_for_selector("#cs-scan")
+        packs = fila("ze").locator(".cs-pack")
+        escanear("7790000000059")
+        assert packs.evaluate("e => e === document.activeElement"), "el cursor arranca en los packs"
+        assert "Pack ×6" in fila("ze").inner_text()
+        assert fila("za").locator(".cs-pack").count() == 0, "sin unidades por pack no se piden packs"
+        packs.fill("2")
+        packs.press("Enter")
+        assert qty("ze").evaluate("e => e === document.activeElement") and item("ze") is None
+        qty("ze").fill("3")
+        assert "= 15" in fila("ze").inner_text()
+        qty("ze").press("Enter")
+        assert "-5" in page.locator(".cs-panel").inner_text()
+        assert (packs.input_value(), qty("ze").input_value()) == ("2", "3")
+        page.click('.cs-panel [data-acc="aceptar"]')
+        assert (item("ze")["stock_contado"], item("ze")["delta"]) == (15, -5)
+        assert (packs.input_value(), qty("ze").input_value()) == ("2", "3")
+        foto("10-packs")
+        # sumar otro pack
+        packs.fill("1")
+        qty("ze").fill("")
+        qty("ze").press("Enter")
+        boton_modal("Sumar")
+        page.click('.cs-panel [data-acc="aceptar"]')
+        d = json.loads(item("ze")["desglose"])[0]
+        assert (item("ze")["stock_contado"], d["packs"], d["sueltas"]) == (21, 3, 3), d
+        # escanear con el cursor en los packs salta al otro producto
+        packs.fill("7790000000011")
+        packs.press("Enter")
+        assert qty("za").evaluate("e => e === document.activeElement") and item("ze")["stock_contado"] == 21
+        # packs + sueltas por ubicacion
+        fila("ze").locator('[data-acc="desglosar"]').click()
+        campos = page.locator(".cs-panel input[data-ubic]")
+        assert campos.count() == 4
+        for i, v in enumerate(["1", "2", "2", ""]):
+            campos.nth(i).fill(v)
+        assert page.locator("#cs-total").inner_text() == "20"
+        foto("11-packs-ubicacion")
+        campos.nth(3).press("Enter")
+        boton_modal("Reemplazar")
+        assert (item("ze")["stock_contado"], item("ze")["delta"]) == (20, 0)
+        assert [x["cantidad"] for x in json.loads(item("ze")["desglose"])] == [8, 12]
+        page.click('[data-tab="revision"]')
+        page.wait_for_selector("#cs-sec-sin tbody tr")
+        texto = page.locator("#cs-sec-sin").inner_text()
+        assert "Góndola: 1 Pack ×6 + 2 sueltas" in texto and "Depósito: 2 Pack ×6" in texto, texto
+        foto("12-revision-packs")
+        print("OK 10: conteo por pack + sueltas, tambien por ubicacion")
 
         # 9
         ctx2 = browser.new_context(viewport={"width": 1440, "height": 900})
