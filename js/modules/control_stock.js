@@ -128,6 +128,84 @@ const ControlStock = (() => {
     }).join(' · ');
   }
 
+  // ── Pausar y retomar ─────────────────────────────────────────────────────
+  // Lo confirmado ya está en la tanda. Acá se guarda lo que solo vive en la pantalla (filtros,
+  // cantidades escritas sin confirmar) al salir por cualquier motivo, y se repone al volver.
+  const claveEstado = () => `sga_control_pausa:${st.user.id}:${st.suc}`;
+  const VIGENCIA = 12 * 3600000;
+
+  function guardarEstado() {
+    const tabla = ge('cs-tabla');
+    if (!tabla || st.tab !== 'contar') return;
+    const borrador = {};
+    const anotar = (id, datos) => { borrador[id] = { ...datos, desde: st.desdeBorrador.get(id) || Date.now() }; };
+    tabla.querySelectorAll('tr[data-id]').forEach(tr => {
+      const pack = tr.querySelector('.cs-pack'), qty = tr.querySelector('.cs-qty');
+      if ([pack, qty].some(i => i && i.value !== i.defaultValue)) anotar(tr.dataset.id, { pack: pack?.value, qty: qty.value });
+    });
+    const panel = st.panel;
+    let abierto = null;
+    if (panel?.tipo === 'diferencia') {
+      // Se guarda lo que se escribió (antes de "sumar"), para que se vuelva a confirmar entero.
+      delete borrador[panel.prodId];
+      anotar(panel.prodId, panel.tipeado);
+      if (panel.tipeado.ubic) abierto = panel.prodId;
+    } else if (panel?.tipo === 'desglose') {
+      abierto = panel.prodId;
+      const inputs = [...(fila(panel.prodId)?.nextElementSibling.querySelectorAll('input[data-ubic]') || [])];
+      const ubic = Object.fromEntries(inputs.filter(i => i.value !== i.defaultValue).map(i => [`${i.dataset.ubic}|${i.dataset.campo}`, i.value]));
+      if (Object.keys(ubic).length) anotar(panel.prodId, { ...borrador[panel.prodId], ubic });
+    }
+    const f = st.filtros;
+    sessionStorage.setItem(claveEstado(), JSON.stringify({
+      cuando: Date.now(), orden: st.orden, limite: st.limite, activa: st.activa, empleado: st.puedeVer && !st.verSistema,
+      expandidos: [...st.expandidos], borrador, abierto, pausado: st.pausado,
+      filtros: { ...f, categorias: [...f.categorias], proveedores: [...f.proveedores] },
+    }));
+  }
+
+  function tomarEstado() {
+    const crudo = sessionStorage.getItem(claveEstado());
+    sessionStorage.removeItem(claveEstado());
+    try {
+      const g = JSON.parse(crudo);
+      return g && Date.now() - g.cuando < VIGENCIA ? g : null;
+    } catch (e) { return null; }
+  }
+
+  function reponerBorrador(g) {
+    st.activa = st.prods.has(g.activa) ? g.activa : null;
+    if (st.prods.has(g.abierto) && st.ubicaciones.length) {
+      st.panel = { tipo: 'desglose', prodId: g.abierto };
+      st.activa = g.abierto;
+    }
+    renderTabla();
+    for (const [id, d] of Object.entries(g.borrador)) {
+      const tr = fila(id);
+      if (!tr) continue;
+      st.desdeBorrador.set(id, d.desde);
+      const pack = tr.querySelector('.cs-pack');
+      if (pack && d.pack !== undefined) pack.value = d.pack;
+      if (d.qty !== undefined) tr.querySelector('.cs-qty').value = d.qty;
+      if (pack) alEscribir({ target: pack });
+      if (d.ubic && id === g.abierto) {
+        tr.nextElementSibling.querySelectorAll('input[data-ubic]').forEach(i => {
+          const v = d.ubic[`${i.dataset.ubic}|${i.dataset.campo}`];
+          if (v !== undefined) i.value = v;
+        });
+        sumarDesglose();
+      }
+    }
+    if (st.activa && fila(st.activa)) enfocar(st.activa);
+    if (g.pausado) aviso('Retomaste el conteo donde lo dejaste', 'success');
+  }
+
+  function pausar() {
+    st.pausado = true;
+    window.SGA_Sync?.pushPending?.();
+    window.location.hash = '#pos/nueva-venta';
+  }
+
   // ── Filtros ──────────────────────────────────────────────────────────────
   function cumple(p) {
     const f = st.filtros;
@@ -277,7 +355,8 @@ const ControlStock = (() => {
     const dif = items.filter(i => i.delta !== 0).length;
     const modo = st.puedeVer
       ? `<button class="cs-btn" id="cs-modo">${st.verSistema ? 'Modo empleado' : 'Salir de modo empleado'}</button> ` : '';
-    el.innerHTML = modo + (st.tanda
+    const pausa = st.tab === 'contar' ? '<button class="cs-btn" id="cs-pausar">⏸ Pausar + nueva venta</button> ' : '';
+    el.innerHTML = modo + pausa + (st.tanda
       ? `Tanda del ${fecha(st.tanda.fecha_inicio)} · <b>${items.length}</b> contados · <b>${dif}</b> con diferencia
          <button class="cs-btn pri" id="cs-terminar">Terminar tanda</button>`
       : 'Sin tanda abierta: empieza sola con el primer conteo.');
@@ -287,6 +366,7 @@ const ControlStock = (() => {
       cambiarTab('contar');
     });
     ge('cs-terminar')?.addEventListener('click', terminar);
+    ge('cs-pausar')?.addEventListener('click', pausar);
   }
 
   function multi(nombre, titulo, opciones) {
@@ -457,6 +537,11 @@ const ControlStock = (() => {
       contado = bultos ? unidades(bultos) : aNumero(sueltas);
     }
 
+    const tipeado = desglose
+      ? { ubic: Object.fromEntries(desglose.flatMap(d => ['packs', 'sueltas', 'cantidad']
+          .filter(c => d[c] !== undefined).map(c => [`${d.ubicacionId}|${c}`, d[c]]))) }
+      : { pack: tr.querySelector('.cs-pack')?.value, qty: tr.querySelector('.cs-qty').value };
+
     // Ya contado en esta tanda: ¿es otra ubicación (sumar) o una corrección (reemplazar)?
     const previo = st.enTanda.get(id);
     if (previo && previo.estado === 'pendiente') {
@@ -487,7 +572,9 @@ const ControlStock = (() => {
 
     // Una venta entre la góndola y la compu haría parecer que sobra.
     let vendidoDespues = 0;
-    const ventas = Motor.ventasRecientes(id, st.suc);
+    // Si la cantidad quedó escrita durante una pausa, las ventas se miran desde entonces.
+    const desde = st.desdeBorrador.get(id);
+    const ventas = Motor.ventasRecientes(id, st.suc, desde ? Math.max(15, Math.ceil((Date.now() - desde) / 60000) + 1) : 15);
     if (ventas.unidades > 0) {
       const min = Math.max(1, Math.round((Date.now() - new Date(ventas.ultima).getTime()) / 60000));
       const que = await preguntar(`Se vendieron <b>${num(ventas.unidades)}</b> de <b>${esc(p.nombre)}</b> (la última hace ${min} min). ¿Esa venta fue antes o después de que contaras?`,
@@ -500,7 +587,7 @@ const ControlStock = (() => {
     const sistema = p.stock + vendidoDespues;
     const datos = { contado, desglose, bultos, vendidoDespues };
     if (Math.abs(contado - sistema) > 1e-9) {
-      st.panel = { tipo: 'diferencia', prodId: id, sistema, contado, datos };
+      st.panel = { tipo: 'diferencia', prodId: id, sistema, contado, datos, tipeado };
       renderTabla();
       const actual = fila(id);
       if (pres) {
@@ -522,6 +609,7 @@ const ControlStock = (() => {
     } catch (e) { return aviso(e.message); }
     window.SGA_Sync?.pushPending?.();
     st.panel = null;
+    st.desdeBorrador.delete(id);
     cargarConteos();
     renderInfo();
     renderTabla();
@@ -530,6 +618,7 @@ const ControlStock = (() => {
 
   function recontar(id) {
     st.panel = null;
+    st.desdeBorrador.delete(id);
     renderTabla();
     const tr = fila(id);
     tr.querySelectorAll('.cs-pack, .cs-qty').forEach(i => { i.value = ''; });
@@ -872,7 +961,7 @@ const ControlStock = (() => {
       expandidos: new Set(), timer: null, cerrarModal: null,
       puedeVer: window.SGA_Permisos.can('can_control_stock_ver_sistema'),
       verSistema: window.SGA_Permisos.can('can_control_stock_ver_sistema'),
-      informe: null, sinAbierta: null,
+      informe: null, sinAbierta: null, desdeBorrador: new Map(), pausado: false,
       puedeRevisar: user.rol === 'admin',
       filtros: { categorias: new Set(), proveedores: new Set(), precioMin: '', precioMax: '', ultimo: '', soloContados: false },
     };
@@ -886,12 +975,20 @@ const ControlStock = (() => {
     root.addEventListener('change', alCambiar);
     root.addEventListener('focusin', alEnfocar);
     root.addEventListener('input', alEscribir);
+    const g = tabs[0][0] === 'contar' ? tomarEstado() : null;
+    if (g) {
+      Object.assign(st, { orden: g.orden, limite: g.limite, expandidos: new Set(g.expandidos), verSistema: st.puedeVer && !g.empleado });
+      st.filtros = { ...g.filtros, categorias: new Set(g.filtros.categorias), proveedores: new Set(g.filtros.proveedores) };
+    }
+    mostrarTabs();
     cambiarTab(tabs[0][0]);
+    if (g) reponerBorrador(g);
   }
 
   // Los listeners están en #cs-root (se van con la vista); lo único global es el del diálogo.
   function destroy() {
     st?.cerrarModal?.();
+    if (st) guardarEstado();
     clearTimeout(st?.timer);
   }
 

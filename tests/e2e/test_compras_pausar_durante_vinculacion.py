@@ -107,8 +107,11 @@ def main():
         page.wait_for_timeout(400)
 
         print("--- Pausar A MITAD de la vinculación (antes de confirmar) ---")
+        assert "nueva venta" in page.locator("#cv2-btn-pausar").inner_text()
         page.locator("#cv2-btn-pausar").click()
         page.wait_for_timeout(400)
+        assert page.evaluate("() => location.hash") == "#pos/nueva-venta", "en el POS, pausar abre una venta"
+        page.wait_for_selector("#modal-apertura:not(.hidden), #pos-sale:not(.hidden)")
 
         print("--- Simular 'se fue a otra pantalla': navegar afuera y volver a Compras ---")
         page.evaluate("window.location.hash = '#pos'")

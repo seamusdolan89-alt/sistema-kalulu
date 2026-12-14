@@ -361,6 +361,48 @@ def main():
         foto("12-revision-packs")
         print("OK 10: conteo por pack + sueltas, tambien por ubicacion")
 
+        # 11: pausar para atender y retomar
+        page.click('[data-tab="contar"]')
+        page.fill("#cs-min", "100")
+        page.click("#cs-modo")                       # modo empleado
+        escanear("7790000000059")
+        packs.fill("2")
+        qty("ze").fill("1")
+        page.click("#cs-pausar")
+        page.wait_for_selector("#cs-root", state="detached")
+        page.wait_for_selector("#pos-search-input", state="attached")
+        assert js("() => location.hash") == "#pos/nueva-venta"
+        page.wait_for_selector("#modal-apertura:not(.hidden), #pos-sale:not(.hidden)")
+        # se lo llevan mientras tanto, y la pausa dura mas que la ventana normal de 15 minutos
+        js("""([s]) => {
+          window.SGA_DB.moverStock({ productoId: 'ze', sucursalId: s, delta: -6, tipo: 'venta',
+            fecha: new Date(Date.now() - 20 * 60000).toISOString() });
+          const k = Object.keys(sessionStorage).find(x => x.startsWith('sga_control_pausa'));
+          const g = JSON.parse(sessionStorage.getItem(k));
+          g.borrador.ze.desde = Date.now() - 30 * 60000;
+          sessionStorage.setItem(k, JSON.stringify(g));
+        }""", [suc])
+        js("() => { location.hash = '#control_stock'; }")
+        page.wait_for_selector("#cs-scan")
+        assert (packs.input_value(), qty("ze").input_value()) == ("2", "1"), "lo escrito sigue ahi"
+        assert "= 13" in fila("ze").inner_text()
+        assert page.input_value("#cs-min") == "100", "los filtros tambien"
+        assert "Stock sistema" not in page.locator("#cs-tabla").inner_text(), "sigue en modo empleado"
+        foto("13-retomado")
+        qty("ze").press("Enter")
+        boton_modal("Sumar")
+        boton_modal("Después de contar")
+        page.click('.cs-panel [data-acc="recontar"]')
+        # pausar con el desglose a medio completar
+        fila("ze").locator('[data-acc="desglosar"]').click()
+        campos.nth(2).fill("4")
+        page.click("#cs-pausar")
+        page.wait_for_selector("#cs-root", state="detached")
+        js("() => { location.hash = '#control_stock'; }")
+        page.wait_for_selector(".cs-panel input[data-ubic]")
+        assert campos.nth(2).input_value() == "4"
+        print("OK 11: pausar + nueva venta, y retomar")
+
         # 9
         ctx2 = browser.new_context(viewport={"width": 1440, "height": 900})
         ctx2.route("**/*", block_firebase)
