@@ -32,7 +32,7 @@ const ConfiguracionModule = (() => {
   // ─── Ubicaciones de stock (las usa Control de Stock) ──────────────────────
 
   async function iniciarUbicaciones() {
-    const Motor = (await import('./control_stock_motor.js?v=1')).default;
+    const Motor = (await import('./control_stock_motor.js?v=2')).default;
     const sucursalId = window.SGA_Auth.getCurrentUser().sucursal_id || '1';
     const guardar = (datos) => {
       try { Motor.guardarUbicacion({ sucursalId, ...datos }); window.SGA_Sync?.pushPending?.(); }

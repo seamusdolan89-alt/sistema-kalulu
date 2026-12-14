@@ -323,8 +323,18 @@ const SGA_ControlStock = (() => {
     }));
   }
 
+  /** Tandas que ya tienen algo aprobado (o sea, con informe), la más nueva primero. */
+  function tandasConInforme(sucursalId, limite = 15) {
+    return db().query(
+      `SELECT t.id, t.fecha_inicio, t.estado, COUNT(*) AS lineas,
+              SUM(CASE WHEN i.delta != 0 THEN 1 ELSE 0 END) AS con_dif
+       FROM control_stock_items i JOIN control_stock_tandas t ON t.id = i.tanda_id
+       WHERE i.sucursal_id = ? AND i.estado = 'aprobado'
+       GROUP BY t.id ORDER BY t.fecha_inicio DESC LIMIT ${Number(limite) || 15}`, [sucursalId]);
+  }
+
   return {
-    prioridades, pendientes, enComprasPausadas,
+    tandasConInforme, prioridades, pendientes, enComprasPausadas,
     ubicaciones, guardarUbicacion,
     abrirTanda, tandaAbierta, tanda, terminarTanda, itemsDeTanda, item,
     stockActual, ventasRecientes, conteoPendiente, registrarConteo,

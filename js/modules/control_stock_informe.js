@@ -24,8 +24,10 @@ function sumar(acc, l) {
 function agrupar(lineas, clave) {
   const m = new Map();
   lineas.forEach(l => {
-    const k = l[clave] || '(sin asignar)';
-    if (!m.has(k)) m.set(k, { nombre: k, ...vacio() });
+    // Por nombre: puede haber dos registros de la misma categoría o proveedor.
+    const nombre = String(l[clave] || '').trim() || '(sin asignar)';
+    const k = window.SGA_Utils.sinTildes(nombre).replace(/\s+/g, ' ');
+    if (!m.has(k)) m.set(k, { nombre, ...vacio() });
     sumar(m.get(k), l);
   });
   return [...m.values()].sort((a, b) => b.bruto - a.bruto || b.conDif - a.conDif);
