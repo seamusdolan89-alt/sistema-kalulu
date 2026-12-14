@@ -179,6 +179,23 @@ def main():
         page.uncheck("#cs-solo")
         print("OK 6: desglose y filtros")
 
+        # sugeridos: el negativo primero, despues el que queda poco y se vende
+        js("([s]) => { const m = (p, d, t) => window.SGA_DB.moverStock({productoId: p, sucursalId: s, delta: d, tipo: t});"
+           " m('zc', -20, 'compra_edicion'); }", [suc])
+        js("([s]) => window.SGA_DB.moverStock({productoId: 'zd', sucursalId: s, delta: -1, tipo: 'venta'})", [suc])
+        page.click('[data-tab="contar"]')
+        page.select_option("#cs-orden", "sugeridos")
+        filas = page.locator("#cs-tabla tr[data-id]")
+        orden = [filas.nth(i).get_attribute("data-id") for i in range(filas.count())]
+        cabezas = [x for x in orden if x != "zc"]
+        assert cabezas[:2] == ["zb", "zd"], orden       # zb encabeza el grupo con un miembro en negativo
+        assert "queda poco y se vende" in fila("zd").inner_text()
+        page.select_option("#cs-orden", "nombre")
+        js("([s]) => { const m = (p, d, t) => window.SGA_DB.moverStock({productoId: p, sucursalId: s, delta: d, tipo: t});"
+           " m('zc', 20, 'compra_edicion'); m('zd', 1, 'anulacion_venta'); }", [suc])
+        page.click('[data-tab="contar"]')
+        print("OK sugeridos")
+
         # 7
         page.click("#cs-terminar")
         boton_modal("Terminar tanda")
