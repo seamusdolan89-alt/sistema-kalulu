@@ -59,6 +59,10 @@
 
     // ── STOCK ─────────────────────────────────────────────────────────────
     { key: 'can_operaciones_stock',    label: 'Operaciones de stock (recuentos, ajustes)', grupo: 'Stock', riesgo: 'bajo',  tipo: 'bool', default: false },
+    // Sin el segundo, se cuenta "a ciegas": no se ve el stock del sistema ni la diferencia.
+    // Revisar y aprobar un conteo queda solo para el rol admin.
+    { key: 'can_control_stock',        label: 'Control de stock: contar',                  grupo: 'Stock', riesgo: 'bajo',  tipo: 'bool', default: false },
+    { key: 'can_control_stock_ver_sistema', label: 'Control de stock: ver el stock del sistema al contar', grupo: 'Stock', riesgo: 'medio', tipo: 'bool', default: false, requiere: 'can_control_stock' },
     { key: 'can_roturas_vencimientos', label: 'Dar de baja por rotura o vencimiento',      grupo: 'Stock', riesgo: 'medio', tipo: 'bool', default: false },
     { key: 'can_consumo_interno',      label: 'Registrar consumo interno',                 grupo: 'Stock', riesgo: 'medio', tipo: 'bool', default: false },
     // Los dos ajustes van en riesgo alto y apagados: mueven stock sin respaldo

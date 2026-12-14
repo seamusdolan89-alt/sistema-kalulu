@@ -1,0 +1,243 @@
+"""
+tests/e2e/test_control_stock_pantalla.py — pantalla de Control de Stock, con la UI real del POS.
+
+  1. Escanear resalta el producto y deja el cursor en "contado"; si coincide queda OK.
+  2. Con diferencia: volver a contar o confirmar. Contar de nuevo pregunta sumar/reemplazar.
+  3. Escanear con el cursor en "contado" salta al otro producto (no carga el codigo como cantidad).
+  4. Grupo de sustitutos: referencia en negrita, expandir, total; escanear un miembro abre el grupo.
+  5. Venta reciente: pregunta si fue antes o despues de contar. Compra pausada: se resalta.
+  6. Desglose por ubicacion (todas obligatorias). Filtros.
+  7. Terminar tanda -> Revision: OK masivo, editar, aprobar; el stock queda ajustado.
+  8. Sin el permiso de ver el sistema se cuenta a ciegas.
+
+    python -m http.server 8765 --bind 127.0.0.1
+    python tests/e2e/test_control_stock_pantalla.py [carpeta_para_capturas]
+"""
+import json
+import os
+import sys
+
+if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+    sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, os.path.dirname(__file__))
+
+from playwright.sync_api import sync_playwright
+from helpers import BASE_URL, block_firebase, enable_dev_mode, login_via_seed
+
+PREPARAR = """(suc) => {
+  const db = window.SGA_DB, ts = '2026-01-01T00:00:00.000Z';
+  db.run("INSERT INTO categorias (id, nombre, sync_status, updated_at) VALUES ('cat-z', 'ZZ Bebidas', 'pending', ?)", [ts]);
+  const alta = (id, nombre, codigo, stock, costo, precio, cat) => {
+    db.run("INSERT INTO productos (id, nombre, costo, precio_venta, categoria_id, activo, sync_status, updated_at) VALUES (?,?,?,?,?,1,'pending',?)",
+      [id, nombre, costo, precio, cat, ts]);
+    db.run("INSERT INTO codigos_barras (id, producto_id, codigo, es_principal) VALUES (?,?,?,1)", ['cb-' + id, id, codigo]);
+    db.moverStock({ productoId: id, sucursalId: suc, delta: stock, tipo: 'compra' });
+  };
+  alta('za', 'ZZ Agua 500ml', '7790000000011', 10, 100, 200, 'cat-z');
+  alta('zb', 'ZZ Gaseosa Cola', '7790000000028', 5, 50, 900, 'cat-z');
+  alta('zc', 'ZZ Gaseosa Lima', '7790000000035', 8, 50, 900, 'cat-z');
+  alta('zd', 'ZZ Yerba', '7790000000042', 3, 20, 5000, null);
+  window.SGA_GruposSustitutos.agruparConReferencia(['zc'], 'zb');
+  db.run("INSERT INTO compras_pausadas (id, sucursal_id, snapshot, created_at, updated_at) VALUES ('p1', ?, ?, ?, ?)",
+    [suc, JSON.stringify({ items: [{ productoId: 'zd', cantidad: 6 }] }), ts, ts]);
+}"""
+
+
+def main():
+    capturas = sys.argv[1] if len(sys.argv) > 1 else None
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        context.route("**/*", block_firebase)
+        enable_dev_mode(context)
+        page = context.new_page()
+        errores = []
+        page.on("pageerror", lambda e: errores.append(str(e)))
+        login_via_seed(page)
+
+        js = page.evaluate
+        suc = js("() => window.SGA_Auth.getCurrentUser().sucursal_id || '1'")
+        js("async () => { await import('/js/modules/grupos_sustitutos.js'); await import('/js/modules/control_stock_motor.js?v=1'); }")
+        js(PREPARAR, suc)
+
+        stock = lambda pid: js("([p, s]) => window.SGA_ControlStock.stockActual(p, s)", [pid, suc])
+        item = lambda pid: js("([p, s]) => window.SGA_ControlStock.conteoPendiente(p, s)", [pid, suc])
+        fila = lambda pid: page.locator(f'#cs-tabla tr[data-id="{pid}"]')
+        qty = lambda pid: fila(pid).locator(".cs-qty")
+        boton_modal = lambda texto: page.locator("#cs-modal button", has_text=texto).click()
+
+        def foto(nombre):
+            if capturas:
+                page.screenshot(path=os.path.join(capturas, nombre + ".png"))
+
+        def escanear(codigo):
+            page.fill("#cs-scan", codigo)
+            page.press("#cs-scan", "Enter")
+
+        page.goto(f"{BASE_URL}/index.html#control_stock")
+        page.wait_for_selector("#cs-scan")
+        js("async () => { await import('/js/modules/control_stock_motor.js?v=1'); }")
+
+        # 1
+        escanear("7790000000011")
+        assert qty("za").evaluate("e => e === document.activeElement"), "el cursor va a 'contado'"
+        assert "activa" in fila("za").get_attribute("class")
+        qty("za").fill("10")
+        qty("za").press("Enter")
+        assert "OK" in fila("za").inner_text()
+        assert page.evaluate("() => document.activeElement.id") == "cs-scan"
+        assert item("za")["delta"] == 0
+        print("OK 1: escanear, contar y coincidir")
+
+        # 2
+        escanear("7790000000042")
+        assert "compra pausada" in fila("zd").inner_text()
+        qty("zd").fill("9")
+        qty("zd").press("Enter")
+        assert "+6" in page.locator(".cs-panel").inner_text() and item("zd") is None
+        foto("1-diferencia")
+        page.click('.cs-panel [data-acc="recontar"]')
+        assert qty("zd").input_value() == "" and item("zd") is None
+        qty("zd").fill("2")
+        qty("zd").press("Enter")
+        page.keyboard.press("Enter")          # foco en "Confirmar diferencia"
+        assert item("zd")["delta"] == -1 and stock("zd") == 3, "queda anotada, sin ajustar"
+        qty("zd").fill("1")
+        qty("zd").press("Enter")
+        boton_modal("Sumar")
+        assert item("zd")["stock_contado"] == 3 and item("zd")["delta"] == 0
+        qty("zd").fill("2")
+        qty("zd").press("Enter")
+        page.keyboard.press("Escape")
+        assert page.locator("#cs-modal").count() == 0 and item("zd")["stock_contado"] == 3
+        qty("zd").fill("2")
+        qty("zd").press("Enter")
+        boton_modal("Reemplazar")
+        page.click('.cs-panel [data-acc="aceptar"]')
+        assert (item("zd")["stock_contado"], item("zd")["delta"]) == (2, -1)
+        print("OK 2: recontar, confirmar diferencia, sumar o reemplazar")
+
+        # 3
+        escanear("7790000000011")
+        qty("za").fill("7790000000042")
+        qty("za").press("Enter")
+        assert qty("zd").evaluate("e => e === document.activeElement")
+        assert qty("za").input_value() == "10" and item("za")["stock_contado"] == 10
+        print("OK 3: escanear desde el campo de cantidad salta de producto")
+
+        # 4
+        assert "ref" in fila("zb").get_attribute("class") and fila("zc").count() == 0
+        escanear("7790000000035")
+        assert "miembro" in fila("zc").get_attribute("class")
+        assert qty("zc").evaluate("e => e === document.activeElement")
+        total = page.locator("#cs-tabla tr", has_text="Total del grupo")
+        assert "13" in total.inner_text() and "0 de 2" in total.inner_text(), total.inner_text()
+        print("OK 4: grupo de sustitutos")
+
+        # 5
+        js("([s]) => window.SGA_DB.moverStock({productoId: 'zc', sucursalId: s, delta: -2, tipo: 'venta'})", [suc])
+        qty("zc").fill("8")
+        qty("zc").press("Enter")
+        boton_modal("Después de contar")
+        assert item("zc")["delta"] == 0 and item("zc")["stock_sistema"] == 8, item("zc")
+        assert "al contar: 8" in fila("zc").inner_text()
+        foto("2-grupo")
+        print("OK 5: venta reciente y compra pausada")
+
+        # 6
+        js("([s]) => { const M = window.SGA_ControlStock; M.guardarUbicacion({sucursalId: s, nombre: 'Góndola', orden: 1});"
+           " M.guardarUbicacion({sucursalId: s, nombre: 'Depósito', orden: 2}); }", [suc])
+        page.click('[data-tab="contar"]')
+        escanear("7790000000028")
+        fila("zb").locator('[data-acc="desglosar"]').click()
+        campos = page.locator(".cs-panel input[data-ubic]")
+        campos.nth(0).fill("3")
+        campos.nth(0).press("Enter")
+        campos.nth(1).press("Enter")
+        assert item("zb") is None, "con una ubicacion vacia no se confirma"
+        campos.nth(1).fill("1")
+        foto("3-desglose")
+        campos.nth(1).press("Enter")
+        page.click('.cs-panel [data-acc="aceptar"]')
+        assert (item("zb")["stock_contado"], item("zb")["delta"]) == (4, -1)
+        assert [d["cantidad"] for d in json.loads(item("zb")["desglose"])] == [3, 1]
+
+        visibles = lambda: [x for x in ("za", "zb", "zd") if fila(x).count()]
+        page.fill("#cs-min", "800")
+        page.fill("#cs-max", "1000")
+        assert visibles() == ["zb"] or visibles() == ["zb", "zd"], visibles()
+        page.fill("#cs-min", "")
+        page.fill("#cs-max", "")
+        page.click('[data-multi="categorias"] summary')
+        page.check('[data-multi="categorias"] input[value="cat-z"]')
+        assert fila("za").count() and fila("zb").count() and not fila("zd").count()
+        page.uncheck('[data-multi="categorias"] input[value="cat-z"]')
+        page.click('[data-multi="categorias"] summary')
+        page.check("#cs-solo")
+        assert visibles() == ["za", "zb", "zd"]
+        foto("4-tanda")
+        page.uncheck("#cs-solo")
+        print("OK 6: desglose y filtros")
+
+        # 7
+        page.click("#cs-terminar")
+        boton_modal("Terminar tanda")
+        page.wait_for_selector('[data-rev="ok-todos"]')
+        foto("5-revision")
+        page.click('[data-rev="ok-todos"]')
+        assert page.locator("#cs-body tr[data-item]").count() == 2
+        editar = page.locator("#cs-body tr", has_text="ZZ Yerba").locator("[data-editar]")
+        editar.fill("1")
+        editar.press("Tab")
+        assert item("zd")["delta"] == -2 and item("zd")["contado_original"] == 2
+        page.click('[data-rev="todas"]')
+        boton_modal("Aprobar y ajustar")
+        assert [stock(x) for x in ("za", "zb", "zc", "zd")] == [10, 4, 6, 1]
+        assert "No hay conteos pendientes" in page.locator("#cs-body").inner_text()
+        page.click('[data-tab="contar"]')
+        page.select_option("#cs-ultimo", "nunca")
+        assert not fila("za").count() and not fila("zd").count()
+        page.select_option("#cs-ultimo", "")
+        print("OK 7: revision, OK masivo, edicion y ajuste")
+
+        # 8
+        js("() => { const o = window.SGA_Permisos.can.bind(window.SGA_Permisos);"
+           " window.SGA_Permisos.can = k => k === 'can_control_stock_ver_sistema' ? false : o(k); }")
+        js("() => { location.hash = '#inicio'; }")
+        page.wait_for_selector("#cs-root", state="detached")
+        js("() => { location.hash = '#control_stock'; }")
+        page.wait_for_selector("#cs-scan")
+        assert "Stock sistema" not in page.locator("#cs-tabla").inner_text()
+        escanear("7790000000011")
+        qty("za").fill("7")
+        qty("za").press("Enter")
+        panel = page.locator(".cs-panel").inner_text()
+        assert "No coincide" in panel and "10" not in panel, panel
+        foto("6-ciego")
+        print("OK 8: conteo a ciegas")
+
+        assert js("() => window.SGA_DB.verificarIntegridadStock()") == []
+
+        # 9
+        ctx2 = browser.new_context(viewport={"width": 1440, "height": 900})
+        ctx2.route("**/*", block_firebase)
+        enable_dev_mode(ctx2)
+        adm = ctx2.new_page()
+        adm.on("pageerror", lambda e: errores.append(str(e)))
+        login_via_seed(adm, admin_pos=True, wait_target="productos")
+        adm.goto(f"{BASE_URL}/admin-pos/index.html#configuracion")
+        adm.fill("#cfg-ubic-nombre", "Cámara")
+        adm.click("#cfg-btn-nueva-ubic")
+        assert "Cámara" in adm.locator("#cfg-ubic-list").inner_text()
+        adm.goto(f"{BASE_URL}/admin-pos/index.html#control_stock")
+        adm.wait_for_selector('#cs-tabs [data-tab="revision"]')
+        assert adm.locator('#cs-tabs [data-tab="contar"]').count() == 0
+        assert "No hay conteos pendientes" in adm.locator("#cs-body").inner_text()
+        print("OK 9: Admin-POS muestra solo la revision; ubicaciones desde Configuracion")
+        assert not errores, errores
+        browser.close()
+    print("\nTODO OK")
+
+
+if __name__ == "__main__":
+    main()

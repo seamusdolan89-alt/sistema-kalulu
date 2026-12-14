@@ -1,0 +1,626 @@
+/**
+ * control_stock.js — pantalla de Control de Stock por tandas.
+ *
+ *  Contar   (solo POS, que es donde el stock está al día): escanear / buscar / filtrar y cargar lo
+ *           contado. Sin el permiso "ver stock del sistema" se cuenta a ciegas.
+ *  Revisión (solo admin, POS o Admin-POS): dar OK a lo que coincide y aprobar las diferencias.
+ *
+ * Las reglas viven en control_stock_motor.js; acá no se escribe SQL sobre sus tablas.
+ */
+import Motor from './control_stock_motor.js?v=1';
+import Buscador from './buscador_productos.js?v=4';
+import Grupos from './grupos_sustitutos.js?v=2';
+
+const ControlStock = (() => {
+  'use strict';
+
+  const PAGINA = 100;
+  const db = () => window.SGA_DB;
+  const ge = id => document.getElementById(id);
+  const esc = s => String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const num = n => (Math.round((Number(n) || 0) * 1000) / 1000).toLocaleString('es-AR', { maximumFractionDigits: 3 });
+  const conSigno = n => (n > 0 ? '+' : '') + num(n);
+  const plata = n => window.SGA_Utils.formatCurrency(n || 0);
+  const fecha = f => f ? new Date(f).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  const leerNumero = v => Number(String(v).trim().replace(',', '.'));
+
+  let st = null;
+
+  // ── Datos ────────────────────────────────────────────────────────────────
+  function cargarDatos() {
+    const productos = db().query(`
+      SELECT p.id, p.nombre, p.activo, p.categoria_id, p.proveedor_principal_id, p.precio_venta,
+             (SELECT codigo FROM codigos_barras WHERE producto_id = p.id ORDER BY es_principal DESC LIMIT 1) AS codigo,
+             COALESCE(s.cantidad, 0) AS stock
+      FROM productos p
+      LEFT JOIN stock s ON s.producto_id = p.id AND s.sucursal_id = ?
+      ORDER BY sin_tildes(p.nombre)`, [st.suc]);
+    st.prods = new Map(productos.map(p => [p.id, p]));
+
+    // Unidades de la lista: un producto suelto, o un grupo encabezado por su referencia.
+    const refs = Grupos.mapaDeReferencias();
+    const grupos = new Map();
+    st.unidadDe = new Map();
+    st.unidades = [];
+    for (const p of productos) {
+      const ref = refs.get(p.id);
+      const cabeza = ref && st.prods.has(ref) ? ref : p.id;
+      let u = grupos.get(cabeza);
+      if (!u) { u = { id: cabeza, miembros: [] }; grupos.set(cabeza, u); }
+      if (p.id !== cabeza) u.miembros.push(p);
+      st.unidadDe.set(p.id, cabeza);
+    }
+    for (const p of productos) if (grupos.has(p.id)) st.unidades.push(grupos.get(p.id));
+
+    cargarConteos();
+  }
+
+  function cargarConteos() {
+    st.tanda = Motor.tandaAbierta(st.suc);
+    st.enTanda = new Map((st.tanda ? Motor.itemsDeTanda(st.tanda.id) : []).map(i => [i.producto_id, i]));
+    st.pendientes = new Map(Motor.pendientes(st.suc).map(i => [i.producto_id, i]));
+    st.ultimo = Motor.ultimoControl(st.suc);
+    st.pausados = Motor.enComprasPausadas(st.suc);
+    st.ubicaciones = Motor.ubicaciones(st.suc);
+  }
+
+  function refrescarStock(id) {
+    const p = st.prods.get(id);
+    if (p) p.stock = Motor.stockActual(id, st.suc);
+  }
+
+  // ── Filtros ──────────────────────────────────────────────────────────────
+  function cumple(p) {
+    const f = st.filtros;
+    if (f.categorias.size && !f.categorias.has(p.categoria_id)) return false;
+    if (f.proveedores.size && !f.proveedores.has(p.proveedor_principal_id)) return false;
+    if (f.precioMin !== '' && !(p.precio_venta >= Number(f.precioMin))) return false;
+    if (f.precioMax !== '' && !(p.precio_venta <= Number(f.precioMax))) return false;
+    if (f.ultimo) {
+      const u = st.ultimo.get(p.id);
+      if (f.ultimo === 'nunca') { if (u) return false; }
+      else if (u && Date.now() - new Date(u).getTime() < Number(f.ultimo) * 86400000) return false;
+    }
+    if (f.soloContados && !st.enTanda.has(p.id)) return false;
+    return true;
+  }
+
+  function unidadesVisibles() {
+    const lista = st.unidades.filter(u => {
+      const todos = [st.prods.get(u.id), ...u.miembros];
+      return todos.some(p => p.activo) && todos.some(cumple);
+    });
+    // El producto en el que estamos parados se ve aunque los filtros no lo incluyan.
+    const fija = st.activa && st.unidadDe.get(st.activa);
+    if (fija) {
+      const i = lista.findIndex(u => u.id === fija);
+      if (i >= st.limite || i < 0) {
+        const u = i >= 0 ? lista.splice(i, 1)[0] : st.unidades.find(x => x.id === fija);
+        if (u) lista.unshift(u);
+      }
+    }
+    return lista;
+  }
+
+  // ── Render: contar ───────────────────────────────────────────────────────
+  function filaProducto(p, unidad, esMiembro) {
+    const esRef = !esMiembro && unidad.miembros.length > 0;
+    const item = st.enTanda.get(p.id);
+    const otra = !item && st.pendientes.get(p.id);
+    const pausada = st.pausados.has(p.id);
+    const clases = [esMiembro ? 'miembro' : '', esRef ? 'ref' : '', p.id === st.activa ? 'activa' : '',
+      pausada ? 'pausada' : ''].filter(Boolean).join(' ');
+    let dif = '';
+    if (item) {
+      if (item.delta === 0) dif = '<span class="ok">✔ OK</span>';
+      else dif = `<span class="mal">${st.verSistema ? conSigno(item.delta) : 'No coincide'}</span>`;
+    }
+    const sistema = st.verSistema
+      ? `<td class="n cs-sistema">${num(p.stock)} <button class="cs-btn" data-acc="refrescar" title="Actualizar stock" aria-label="Actualizar stock" tabindex="-1">⟳</button>${item && item.stock_sistema !== p.stock ? `<br><small class="cs-alcontar">al contar: ${num(item.stock_sistema)}</small>` : ''}</td>`
+      : '';
+    return `
+      <tr data-id="${esc(p.id)}" class="${clases}">
+        <td>${esc(p.codigo || '')}</td>
+        <td class="cs-desc">${esRef ? `<button class="cs-exp" data-acc="expandir" aria-label="Ver grupo">${st.expandidos.has(unidad.id) ? '−' : '+'}</button>` : ''}<span class="cs-nombre">${esc(p.nombre)}</span>${p.activo ? '' : '<span class="cs-tag">inactivo</span>'}${pausada ? '<span class="cs-tag pausada">en compra pausada</span>' : ''}${otra ? '<span class="cs-tag pend">pendiente de revisión</span>' : ''}</td>
+        ${sistema}
+        <td class="n"><input class="cs-qty" inputmode="decimal" autocomplete="off" aria-label="Stock contado de ${esc(p.nombre)}" value="${item ? item.stock_contado : ''}"></td>
+        <td class="n cs-dif">${dif}</td>
+        <td class="n">
+          <button class="cs-btn pri" data-acc="confirmar" title="Confirmar" aria-label="Confirmar conteo">✔</button>
+          ${st.ubicaciones.length ? '<button class="cs-btn" data-acc="desglosar">Desglosar</button>' : ''}
+        </td>
+      </tr>${filaPanel(p)}`;
+  }
+
+  function filaPanel(p) {
+    const panel = st.panel;
+    if (!panel || panel.prodId !== p.id) return '';
+    const cols = st.verSistema ? 6 : 5;
+    if (panel.tipo === 'diferencia') {
+      const detalle = st.verSistema
+        ? `Sistema: <b>${num(panel.sistema)}</b> · Contaste: <b>${num(panel.contado)}</b> · Diferencia: <b class="mal">${conSigno(panel.contado - panel.sistema)}</b>`
+        : `<b class="mal">No coincide con el sistema.</b> Contaste ${num(panel.contado)}.`;
+      return `<tr class="cs-panel"><td colspan="${cols}"><div class="cs-panel-fila"><span>${detalle}</span>
+        <button class="cs-btn" data-acc="recontar">Volver a contar</button>
+        <button class="cs-btn pri" data-acc="aceptar">Confirmar diferencia</button></div></td></tr>`;
+    }
+    const previo = st.enTanda.get(p.id);
+    let guardado = [];
+    try { guardado = JSON.parse(previo?.desglose || '[]'); } catch (e) { guardado = []; }
+    return `<tr class="cs-panel"><td colspan="${cols}"><div class="cs-panel-fila">
+      ${st.ubicaciones.map(u => `<label class="cs-ubic">${esc(u.nombre)}
+        <input inputmode="decimal" autocomplete="off" data-ubic="${esc(u.id)}" value="${guardado.find(g => g.ubicacion_id === u.id)?.cantidad ?? ''}"></label>`).join('')}
+      <span>Total: <b id="cs-total">0</b></span>
+      <button class="cs-btn pri" data-acc="confirmar-desglose">Confirmar</button>
+      <button class="cs-btn" data-acc="recontar">Cancelar</button></div></td></tr>`;
+  }
+
+  function filaTotalGrupo(u) {
+    const todos = [st.prods.get(u.id), ...u.miembros];
+    const contados = todos.filter(p => st.enTanda.has(p.id));
+    const contado = contados.reduce((s, p) => s + st.enTanda.get(p.id).stock_contado, 0);
+    return `<tr class="miembro"><td></td><td class="cs-desc"><i>Total del grupo (${contados.length} de ${todos.length} contados)</i></td>
+      ${st.verSistema ? `<td class="n"><b>${num(todos.reduce((s, p) => s + p.stock, 0))}</b></td>` : ''}
+      <td class="n"><b>${contados.length ? num(contado) : ''}</b></td><td></td><td></td></tr>`;
+  }
+
+  function renderTabla() {
+    const cont = ge('cs-tabla');
+    if (!cont) return;
+    const lista = unidadesVisibles();
+    const filas = lista.slice(0, st.limite).map(u => {
+      let html = filaProducto(st.prods.get(u.id), u, false);
+      if (u.miembros.length && st.expandidos.has(u.id)) {
+        html += u.miembros.map(m => filaProducto(m, u, true)).join('') + filaTotalGrupo(u);
+      }
+      return html;
+    }).join('');
+    cont.innerHTML = !lista.length ? '<div class="cs-vacio">No hay productos con esos filtros.</div>' : `
+      <table>
+        <thead><tr><th>Código</th><th>Descripción</th>${st.verSistema ? '<th class="n">Stock sistema</th>' : ''}
+          <th class="n">Stock contado</th><th class="n">${st.verSistema ? 'Diferencia' : 'Estado'}</th><th class="n">Acciones</th></tr></thead>
+        <tbody>${filas}</tbody>
+      </table>
+      ${lista.length > st.limite ? `<div class="cs-vacio"><button class="cs-btn" data-acc="mas">Mostrar más (${lista.length - st.limite} restantes)</button></div>` : ''}`;
+    sumarDesglose();
+  }
+
+  function renderInfo() {
+    const el = ge('cs-info');
+    if (!el) return;
+    const items = [...st.enTanda.values()];
+    const dif = items.filter(i => i.delta !== 0).length;
+    el.innerHTML = st.tanda
+      ? `Tanda del ${fecha(st.tanda.fecha_inicio)} · <b>${items.length}</b> contados · <b>${dif}</b> con diferencia
+         <button class="cs-btn pri" id="cs-terminar">Terminar tanda</button>`
+      : 'Sin tanda abierta: empieza sola con el primer conteo.';
+    ge('cs-terminar')?.addEventListener('click', terminar);
+  }
+
+  function multi(nombre, titulo, opciones) {
+    const sel = st.filtros[nombre];
+    return `<details class="cs-multi" data-multi="${nombre}"><summary>${titulo}${sel.size ? ` (${sel.size})` : ''} ▾</summary><div>
+      ${opciones.map(o => `<label><input type="checkbox" value="${esc(o.id)}" ${sel.has(o.id) ? 'checked' : ''}> ${esc(o.nombre)}</label>`).join('') || 'Sin opciones'}
+    </div></details>`;
+  }
+
+  function renderContar() {
+    const cats = db().query('SELECT id, nombre FROM categorias ORDER BY nombre');
+    const provs = db().query(`SELECT DISTINCT pr.id, pr.razon_social AS nombre FROM proveedores pr
+      JOIN productos p ON p.proveedor_principal_id = pr.id ORDER BY pr.razon_social`);
+    const f = st.filtros;
+    ge('cs-body').innerHTML = `
+      <div class="cs-scanwrap">
+        <input type="text" id="cs-scan" placeholder="Escaneá o escribí un producto…" autocomplete="off">
+        <div id="cs-dd"></div>
+      </div>
+      <div class="cs-filtros" style="margin:10px 0;">
+        ${multi('categorias', 'Categoría', cats)}
+        ${multi('proveedores', 'Proveedor', provs)}
+        <span>Precio</span>
+        <input type="number" id="cs-min" placeholder="desde" min="0" value="${esc(f.precioMin)}">
+        <input type="number" id="cs-max" placeholder="hasta" min="0" value="${esc(f.precioMax)}">
+        <select id="cs-ultimo" aria-label="Último control">
+          ${[['', 'Último control: todos'], ['nunca', 'Nunca controlados'], ['7', 'Hace más de 7 días'], ['30', 'Hace más de 30 días'], ['90', 'Hace más de 90 días']]
+            .map(([v, t]) => `<option value="${v}" ${f.ultimo === v ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+        <label style="display:flex;gap:4px;align-items:center;"><input type="checkbox" id="cs-solo" ${f.soloContados ? 'checked' : ''}> Solo los de esta tanda</label>
+      </div>
+      <div id="cs-tabla"></div>`;
+
+    ge('cs-body').querySelectorAll('[data-multi]').forEach(d => d.addEventListener('change', e => {
+      const sel = f[d.dataset.multi];
+      if (e.target.checked) sel.add(e.target.value); else sel.delete(e.target.value);
+      d.querySelector('summary').textContent =
+        `${d.dataset.multi === 'categorias' ? 'Categoría' : 'Proveedor'}${sel.size ? ` (${sel.size})` : ''} ▾`;
+      refiltrar();
+    }));
+    ge('cs-min').addEventListener('input', e => { f.precioMin = e.target.value; refiltrar(); });
+    ge('cs-max').addEventListener('input', e => { f.precioMax = e.target.value; refiltrar(); });
+    ge('cs-ultimo').addEventListener('change', e => { f.ultimo = e.target.value; refiltrar(); });
+    ge('cs-solo').addEventListener('change', e => { f.soloContados = e.target.checked; refiltrar(); });
+
+    const scan = ge('cs-scan'), dd = ge('cs-dd');
+    const cerrar = () => { dd.style.display = 'none'; dd.innerHTML = ''; };
+    const buscar = q => Buscador.porTexto(q, { sucursalId: st.suc, limite: 20 });
+    const elegir = p => { cerrar(); scan.value = ''; irA(p.id); };
+    const teclado = Buscador.attachDropdownKeyboard(scan, {
+      getItems: () => dd.querySelectorAll('.sri'),
+      onEscape: () => { cerrar(); scan.value = ''; },
+      onEnterSinResaltado: () => {
+        const q = scan.value.trim();
+        if (!q) return;
+        const exacto = Buscador.porCodigo(q, { sucursalId: st.suc });
+        const unicos = exacto ? [exacto] : buscar(q);
+        if (unicos.length === 1) elegir(unicos[0]);
+        else Buscador.pintarDropdown(dd, unicos, elegir, { importe: p => plata(p.precio_venta) });
+      },
+    });
+    scan.addEventListener('input', () => {
+      teclado.reset();
+      clearTimeout(st.timer);
+      const q = scan.value.trim();
+      // Un código de barras no abre la lista: lo resuelve el Enter del lector.
+      if (q.length < 2 || /^\d{6,}$/.test(q)) return cerrar();
+      st.timer = setTimeout(() => Buscador.pintarDropdown(dd, buscar(q), elegir, { importe: p => plata(p.precio_venta) }), 150);
+    });
+
+    renderTabla();
+    scan.focus();
+  }
+
+  function refiltrar() { st.limite = PAGINA; st.activa = null; st.panel = null; renderTabla(); }
+
+  // ── Acciones: contar ─────────────────────────────────────────────────────
+  const fila = id => [...ge('cs-tabla').querySelectorAll('tr[data-id]')].find(tr => tr.dataset.id === id);
+
+  /** Se para en un producto (escaneo, búsqueda): abre su grupo y deja el cursor en "contado". */
+  function irA(id) {
+    if (!st.prods.has(id)) return;
+    st.activa = id;
+    st.panel = null;
+    const cabeza = st.unidadDe.get(id);
+    if (cabeza !== id) st.expandidos.add(cabeza);
+    refrescarStock(id);
+    const item = st.enTanda.get(id);
+    if (item?.desglose && st.ubicaciones.length) st.panel = { tipo: 'desglose', prodId: id };
+    renderTabla();
+    enfocar(id);
+  }
+
+  function enfocar(id) {
+    const tr = fila(id);
+    if (!tr) return;
+    tr.scrollIntoView({ block: 'center' });
+    const panel = tr.nextElementSibling;
+    const input = st.panel?.tipo === 'desglose' && st.panel.prodId === id
+      ? panel.querySelector('input[data-ubic]') : tr.querySelector('.cs-qty');
+    input.focus();
+    input.select();
+  }
+
+  function aviso(msg, tipo = 'error') { window.SGA_Utils.showNotification(msg, tipo); }
+
+  /** Diálogo propio: captura el teclado para que Escape/Enter no lleguen a la pantalla de atrás. */
+  function preguntar(texto, opciones) {
+    return new Promise(resolve => {
+      const m = document.createElement('div');
+      m.id = 'cs-modal';
+      m.innerHTML = `<div class="cs-caja" role="dialog" aria-modal="true"><div>${texto}</div><div class="cs-botones">
+        <button class="cs-btn" data-v="">Cancelar</button>
+        ${opciones.map(o => `<button class="cs-btn pri" data-v="${o.v}">${o.t}</button>`).join('')}</div></div>`;
+      const fin = v => { document.removeEventListener('keydown', tecla, true); st.cerrarModal = null; m.remove(); resolve(v || null); };
+      const tecla = e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); fin(null); }
+        // Enter sobre un botón enfocado lo activa solo; fuera de ellos no hace nada.
+        else if (e.key === 'Enter' && !m.contains(document.activeElement)) e.preventDefault();
+      };
+      document.addEventListener('keydown', tecla, true);
+      m.addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) fin(b.dataset.v); });
+      document.getElementById('cs-root').appendChild(m);
+      m.querySelector('button.pri').focus();
+      st.cerrarModal = () => fin(null);
+    });
+  }
+
+  async function confirmar(id, desglose) {
+    const p = st.prods.get(id);
+    const tr = fila(id);
+    let contado = null;
+    if (desglose) {
+      if (desglose.some(d => String(d.cantidad).trim() === '' || !(leerNumero(d.cantidad) >= 0))) {
+        return aviso('Completá todas las ubicaciones (0 si no hay).');
+      }
+      desglose = desglose.map(d => ({ ubicacionId: d.ubicacionId, cantidad: leerNumero(d.cantidad) }));
+      contado = desglose.reduce((s, d) => s + d.cantidad, 0);
+    } else {
+      const v = tr.querySelector('.cs-qty').value.trim();
+      if (v === '' || !(leerNumero(v) >= 0)) { aviso('Ingresá la cantidad contada.'); return enfocar(id); }
+      contado = leerNumero(v);
+    }
+
+    // Ya contado en esta tanda: ¿es otra ubicación (sumar) o una corrección (reemplazar)?
+    const previo = st.enTanda.get(id);
+    if (previo && previo.estado === 'pendiente') {
+      const que = await preguntar(`Ya contaste <b>${num(previo.stock_contado)}</b> de <b>${esc(p.nombre)}</b> en esta tanda.`,
+        [{ v: 'sumar', t: `Sumar (${num(previo.stock_contado + contado)})` }, { v: 'reemplazar', t: `Reemplazar por ${num(contado)}` }]);
+      if (!que) return enfocar(id);
+      if (que === 'sumar') {
+        contado += previo.stock_contado;
+        let antes = [];
+        try { antes = JSON.parse(previo.desglose || '[]'); } catch (e) { antes = []; }
+        desglose = desglose && antes.length
+          ? desglose.map(d => ({ ...d, cantidad: d.cantidad + (antes.find(a => a.ubicacion_id === d.ubicacionId)?.cantidad || 0) }))
+          : null;
+      }
+    }
+
+    // Una venta entre la góndola y la compu haría parecer que sobra.
+    let vendidoDespues = 0;
+    const ventas = Motor.ventasRecientes(id, st.suc);
+    if (ventas.unidades > 0) {
+      const min = Math.max(1, Math.round((Date.now() - new Date(ventas.ultima).getTime()) / 60000));
+      const que = await preguntar(`Se vendieron <b>${num(ventas.unidades)}</b> de <b>${esc(p.nombre)}</b> (la última hace ${min} min). ¿Esa venta fue antes o después de que contaras?`,
+        [{ v: 'antes', t: 'Antes de contar' }, { v: 'despues', t: 'Después de contar' }]);
+      if (!que) return enfocar(id);
+      if (que === 'despues') vendidoDespues = ventas.unidades;
+    }
+
+    refrescarStock(id);
+    const sistema = p.stock + vendidoDespues;
+    const datos = { contado, desglose, vendidoDespues };
+    if (Math.abs(contado - sistema) > 1e-9) {
+      st.panel = { tipo: 'diferencia', prodId: id, sistema, contado, datos };
+      renderTabla();
+      fila(id).querySelector('.cs-qty').value = contado;
+      fila(id).nextElementSibling.querySelector('[data-acc="aceptar"]').focus();
+      return;
+    }
+    guardar(id, datos);
+  }
+
+  function guardar(id, datos) {
+    try {
+      const tanda = Motor.abrirTanda({ sucursalId: st.suc, usuarioId: st.user.id });
+      const item = Motor.registrarConteo({ tandaId: tanda.id, productoId: id, sucursalId: st.suc, usuarioId: st.user.id, ...datos });
+      aviso(item.delta === 0 ? 'Coincide ✔' : 'Diferencia anotada para revisar', item.delta === 0 ? 'success' : 'warning');
+    } catch (e) { return aviso(e.message); }
+    window.SGA_Sync?.pushPending?.();
+    st.panel = null;
+    cargarConteos();
+    renderInfo();
+    renderTabla();
+    ge('cs-scan').focus();   // listo para escanear el siguiente
+  }
+
+  function recontar(id) {
+    st.panel = null;
+    renderTabla();
+    const input = fila(id).querySelector('.cs-qty');
+    input.value = '';
+    input.focus();
+  }
+
+  async function terminar() {
+    const items = [...st.enTanda.values()];
+    const ok = await preguntar(`¿Terminar la tanda? Contaste <b>${items.length}</b> productos, <b>${items.filter(i => i.delta !== 0).length}</b> con diferencia. Pasa a Revisión.`,
+      [{ v: 'si', t: 'Terminar tanda' }]);
+    if (!ok) return;
+    Motor.terminarTanda(st.tanda.id);
+    window.SGA_Sync?.pushPending?.();
+    cargarConteos();
+    if (st.puedeRevisar) return cambiarTab('revision');
+    renderInfo();
+    renderTabla();
+  }
+
+  const leerDesglose = panel => [...panel.querySelectorAll('input[data-ubic]')]
+    .map(i => ({ ubicacionId: i.dataset.ubic, cantidad: i.value }));
+
+  function sumarDesglose() {
+    const total = ge('cs-total');
+    if (!total) return;
+    total.textContent = num(leerDesglose(total.closest('tr')).reduce((s, d) => s + (leerNumero(d.cantidad) || 0), 0));
+  }
+
+  // ── Revisión ─────────────────────────────────────────────────────────────
+  function renderRevision() {
+    const lineas = Motor.pendientes(st.suc);
+    const okas = lineas.filter(i => i.delta === 0);
+    const difs = lineas.filter(i => i.delta !== 0);
+    const usuarios = new Map(db().query('SELECT id, nombre FROM usuarios').map(u => [u.id, u.nombre]));
+    const netoGrupo = new Map();
+    difs.forEach(i => {
+      const g = st.unidadDe.get(i.producto_id);
+      netoGrupo.set(g, (netoGrupo.get(g) || 0) + i.delta);
+    });
+    const valor = i => i.costo_unitario == null ? null : i.delta * i.costo_unitario;
+    const total = difs.reduce((s, i) => s + (valor(i) || 0), 0);
+    const sinCosto = difs.filter(i => valor(i) == null).length;
+
+    const filas = difs.map(i => {
+      const p = st.prods.get(i.producto_id) || { nombre: '(producto eliminado)', codigo: '' };
+      const g = st.unidadDe.get(i.producto_id);
+      const unidad = st.unidades.find(u => u.id === g);
+      const marcas = [];
+      if (Motor.necesitaReconteo(i)) marcas.push('<span class="cs-tag pausada">hubo otro ajuste: recontar</span>');
+      if (st.pausados.has(i.producto_id)) marcas.push('<span class="cs-tag pausada">en compra pausada</span>');
+      if (unidad?.miembros.length) marcas.push(`<span class="cs-tag pend">grupo ${esc(st.prods.get(g).nombre)}: neto ${conSigno(netoGrupo.get(g))}</span>`);
+      if (i.contado_original != null) marcas.push(`<span class="cs-tag">editado (decía ${num(i.contado_original)})</span>`);
+      return `<tr data-item="${esc(i.id)}">
+        <td>${esc(p.codigo || '')}</td><td>${esc(p.nombre)} ${marcas.join(' ')}</td>
+        <td class="n">${num(i.stock_sistema)}</td>
+        <td class="n"><input class="cs-qty" data-editar inputmode="decimal" value="${i.stock_contado}" aria-label="Stock contado"></td>
+        <td class="n mal cs-dif">${conSigno(i.delta)}</td>
+        <td class="n cs-valor">${valor(i) == null ? 'sin costo' : plata(valor(i))}</td>
+        <td>${esc(usuarios.get(i.usuario_id) || '—')}<br><small>${fecha(i.fecha_conteo)}</small></td>
+        <td class="n"><button class="cs-btn pri" data-rev="aprobar">Aprobar</button>
+          <button class="cs-btn" data-rev="descartar" title="No ajustar: para volver a contar">Descartar</button></td></tr>`;
+    }).join('');
+
+    ge('cs-info').innerHTML = `${lineas.length} líneas sin resolver`;
+    ge('cs-body').innerHTML = !lineas.length ? '<div class="cs-vacio">No hay conteos pendientes de revisión.</div>' : `
+      <div class="cs-card" style="display:flex;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+        <span><b>${okas.length}</b> sin diferencia</span>
+        ${okas.length ? `<button class="cs-btn pri" data-rev="ok-todos">Dar OK a los ${okas.length}</button>` : ''}
+        <span style="margin-left:auto;"><b>${difs.length}</b> con diferencia · a costo: <b class="${total < 0 ? 'mal' : ''}">${plata(total)}</b>${sinCosto ? ` (${sinCosto} sin costo)` : ''}</span>
+        ${difs.length ? '<button class="cs-btn" data-rev="todas">Aprobar todas las diferencias</button>' : ''}
+      </div>
+      ${difs.length ? `<table><thead><tr><th>Código</th><th>Descripción</th><th class="n">Sistema</th><th class="n">Contado</th>
+        <th class="n">Diferencia</th><th class="n">A costo</th><th>Contó</th><th class="n">Acciones</th></tr></thead><tbody>${filas}</tbody></table>` : ''}`;
+    st.lineas = { okas: okas.map(i => i.id), difs: difs.map(i => i.id) };
+  }
+
+  function aprobar(ids) {
+    const r = Motor.aprobar(ids, st.user.id);
+    window.SGA_Sync?.pushPending?.();
+    const recontar = r.omitidos.filter(o => o.motivo === 'recontar').length;
+    if (r.aprobados.length) aviso(`${r.aprobados.length} aprobado${r.aprobados.length === 1 ? '' : 's'}`, 'success');
+    if (recontar) aviso(`${recontar} no se aprobaron: hubo otro ajuste después, hay que recontar.`, 'warning');
+    cargarDatos();
+    renderRevision();
+  }
+
+  async function accionRevision(accion, itemId) {
+    if (accion === 'aprobar') return aprobar([itemId]);
+    if (accion === 'ok-todos') return aprobar(st.lineas.okas);
+    if (accion === 'todas') {
+      const ok = await preguntar(`Se va a ajustar el stock de <b>${st.lineas.difs.length}</b> productos. ¿Seguro?`,
+        [{ v: 'si', t: 'Aprobar y ajustar' }]);
+      return ok ? aprobar(st.lineas.difs) : null;
+    }
+    if (accion === 'descartar') {
+      const ok = await preguntar('¿Descartar este conteo? El stock no se modifica.', [{ v: 'si', t: 'Descartar' }]);
+      if (!ok) return;
+      Motor.descartar(itemId, st.user.id);
+      window.SGA_Sync?.pushPending?.();
+      cargarDatos();
+      renderRevision();
+    }
+  }
+
+  // ── Eventos ──────────────────────────────────────────────────────────────
+  function alClic(e) {
+    if (e.target.closest('#cs-modal')) return;
+    const tab = e.target.closest('[data-tab]');
+    if (tab) return cambiarTab(tab.dataset.tab);
+    const rev = e.target.closest('[data-rev]');
+    if (rev) return accionRevision(rev.dataset.rev, rev.closest('tr[data-item]')?.dataset.item);
+    const b = e.target.closest('[data-acc]');
+    if (!b) return;
+    const acc = b.dataset.acc;
+    if (acc === 'mas') { st.limite += PAGINA; return renderTabla(); }
+    const tr = b.closest('tr');
+    const id = tr.dataset.id || tr.previousElementSibling.dataset.id;
+    if (acc === 'expandir') {
+      if (!st.expandidos.delete(id)) st.expandidos.add(id);
+      return renderTabla();
+    }
+    if (acc === 'refrescar') { refrescarStock(id); st.activa = id; renderTabla(); return enfocar(id); }
+    if (acc === 'confirmar') return confirmar(id);
+    if (acc === 'desglosar') { st.panel = { tipo: 'desglose', prodId: id }; st.activa = id; renderTabla(); return enfocar(id); }
+    if (acc === 'confirmar-desglose') return confirmar(id, leerDesglose(tr));
+    if (acc === 'recontar') return recontar(id);
+    if (acc === 'aceptar') return guardar(id, st.panel.datos);
+  }
+
+  function alTeclear(e) {
+    const t = e.target;
+    if (t.matches('input[data-ubic]')) {
+      const panel = t.closest('tr');
+      if (e.key === 'Escape') return recontar(panel.previousElementSibling.dataset.id);
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const campos = [...panel.querySelectorAll('input[data-ubic]')];
+      const sig = campos[campos.indexOf(t) + 1];
+      if (sig) { sig.focus(); sig.select(); }
+      else confirmar(panel.previousElementSibling.dataset.id, leerDesglose(panel));
+      return;
+    }
+    if (t.closest('tr.cs-panel') && e.key === 'Escape') return recontar(t.closest('tr').previousElementSibling.dataset.id);
+    if (!t.matches('.cs-qty') || t.matches('[data-editar]') || e.key !== 'Enter') return;
+    e.preventDefault();
+    const id = t.closest('tr').dataset.id;
+    // Si se escaneó otro producto con el cursor parado acá, el código cae en este campo.
+    const v = t.value.trim();
+    if (/^\d{6,}$/.test(v)) {
+      const otro = Buscador.porCodigo(v, { sucursalId: st.suc });
+      if (otro) { t.value = st.enTanda.get(id)?.stock_contado ?? ''; return irA(otro.id); }
+    }
+    confirmar(id);
+  }
+
+  function alCambiar(e) {
+    if (!e.target.matches('[data-editar]')) return;
+    const tr = e.target.closest('tr');
+    try {
+      const i = Motor.corregirConteo({ itemId: tr.dataset.item, contado: e.target.value });
+      window.SGA_Sync?.pushPending?.();
+      // Se actualiza la fila sin redibujar: redibujar se comía el clic en "Aprobar" que sigue.
+      tr.querySelector('.cs-dif').textContent = conSigno(i.delta);
+      tr.querySelector('.cs-valor').textContent = i.costo_unitario == null ? 'sin costo' : plata(i.delta * i.costo_unitario);
+    } catch (err) {
+      aviso(err.message);
+      e.target.value = Motor.item(tr.dataset.item)?.stock_contado ?? '';
+    }
+  }
+
+  function alEnfocar(e) {
+    if (!e.target.matches('.cs-qty') || e.target.matches('[data-editar]')) return;
+    const tr = e.target.closest('tr');
+    const id = tr.dataset.id;
+    // La fila se actualiza sola al pararse en ella (ventas hechas mientras tanto).
+    refrescarStock(id);
+    const celda = tr.querySelector('.cs-sistema');
+    if (celda) celda.firstChild.textContent = num(st.prods.get(id).stock) + ' ';
+    st.activa = id;
+    ge('cs-tabla').querySelectorAll('tr.activa').forEach(x => x.classList.remove('activa'));
+    tr.classList.add('activa');
+  }
+
+  function alEscribir(e) { if (e.target.matches('input[data-ubic]')) sumarDesglose(); }
+
+  function cambiarTab(tab) {
+    st.tab = tab;
+    st.panel = null;
+    ge('cs-tabs').querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+    cargarDatos();
+    if (tab === 'contar') { renderInfo(); renderContar(); } else renderRevision();
+  }
+
+  // ── Ciclo de vida ────────────────────────────────────────────────────────
+  function init() {
+    const user = window.SGA_Auth.getCurrentUser();
+    const root = ge('cs-root');
+    st = {
+      user, suc: user.sucursal_id || '1', limite: PAGINA, activa: null, panel: null,
+      expandidos: new Set(), timer: null, cerrarModal: null,
+      verSistema: window.SGA_Permisos.can('can_control_stock_ver_sistema'),
+      puedeRevisar: user.rol === 'admin',
+      filtros: { categorias: new Set(), proveedores: new Set(), precioMin: '', precioMax: '', ultimo: '', soloContados: false },
+    };
+    const tabs = [];
+    if (!window.ADMIN_MODE) tabs.push(['contar', 'Contar']);
+    if (st.puedeRevisar) tabs.push(['revision', 'Revisión']);
+    if (!tabs.length) { root.innerHTML = '<div class="alert alert-danger">Se cuenta desde el POS del local.</div>'; return; }
+    ge('cs-tabs').innerHTML = tabs.map(([v, t]) => `<button class="cs-tab" data-tab="${v}">${t}</button>`).join('');
+    root.addEventListener('click', alClic);
+    root.addEventListener('keydown', alTeclear);
+    root.addEventListener('change', alCambiar);
+    root.addEventListener('focusin', alEnfocar);
+    root.addEventListener('input', alEscribir);
+    cambiarTab(tabs[0][0]);
+  }
+
+  // Los listeners están en #cs-root (se van con la vista); lo único global es el del diálogo.
+  function destroy() {
+    st?.cerrarModal?.();
+    clearTimeout(st?.timer);
+  }
+
+  return { init, destroy };
+})();
+
+export default ControlStock;
