@@ -399,6 +399,8 @@ def main():
         campos.nth(2).fill("4")
         page.click("#cs-pausar")
         page.wait_for_selector("#cs-root", state="detached")
+        # esperar a que el POS termine de abrir: cambiar de pantalla antes pisa las dos cargas
+        page.wait_for_selector("#modal-apertura:not(.hidden), #pos-sale:not(.hidden)")
         js("() => { location.hash = '#control_stock'; }")
         page.wait_for_selector(".cs-panel input[data-ubic]")
         assert campos.nth(2).input_value() == "4"
