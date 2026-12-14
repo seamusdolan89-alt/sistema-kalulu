@@ -63,7 +63,19 @@ const ControlStock = (() => {
     st.ultimo = Motor.ultimoControl(st.suc);
     st.pausados = Motor.enComprasPausadas(st.suc);
     st.ubicaciones = Motor.ubicaciones(st.suc);
+    st.prioridad = null;
   }
+
+  // El orden sugerido se calcula una vez y no se mueve mientras se cuenta.
+  function ordenarSugeridos(lista) {
+    st.prioridad ||= Motor.prioridades(st.suc);
+    const mejor = u => [u.id, ...u.miembros.map(m => m.id)]
+      .map(id => st.prioridad.get(id)).filter(Boolean)
+      .sort(compararPrioridad)[0] || { nivel: 4, ultimo: '', vendidos: 0 };
+    return lista.map(u => [u, mejor(u)]).sort((a, b) => compararPrioridad(a[1], b[1])).map(x => x[0]);
+  }
+  const compararPrioridad = (a, b) =>
+    a.nivel - b.nivel || a.ultimo.localeCompare(b.ultimo) || b.vendidos - a.vendidos;
 
   function refrescarStock(id) {
     const p = st.prods.get(id);
@@ -87,10 +99,11 @@ const ControlStock = (() => {
   }
 
   function unidadesVisibles() {
-    const lista = st.unidades.filter(u => {
+    let lista = st.unidades.filter(u => {
       const todos = [st.prods.get(u.id), ...u.miembros];
       return todos.some(p => p.activo) && todos.some(cumple);
     });
+    if (st.orden === 'sugeridos') lista = ordenarSugeridos(lista);
     // El producto en el que estamos parados se ve aunque los filtros no lo incluyan.
     const fija = st.activa && st.unidadDe.get(st.activa);
     if (fija) {
@@ -122,7 +135,7 @@ const ControlStock = (() => {
     return `
       <tr data-id="${esc(p.id)}" class="${clases}">
         <td>${esc(p.codigo || '')}</td>
-        <td class="cs-desc">${esRef ? `<button class="cs-exp" data-acc="expandir" aria-label="Ver grupo">${st.expandidos.has(unidad.id) ? '−' : '+'}</button>` : ''}<span class="cs-nombre">${esc(p.nombre)}</span>${p.activo ? '' : '<span class="cs-tag">inactivo</span>'}${pausada ? '<span class="cs-tag pausada">en compra pausada</span>' : ''}${otra ? '<span class="cs-tag pend">pendiente de revisión</span>' : ''}</td>
+        <td class="cs-desc">${esRef ? `<button class="cs-exp" data-acc="expandir" aria-label="Ver grupo">${st.expandidos.has(unidad.id) ? '−' : '+'}</button>` : ''}<span class="cs-nombre">${esc(p.nombre)}</span>${p.activo ? '' : '<span class="cs-tag">inactivo</span>'}${pausada ? '<span class="cs-tag pausada">en compra pausada</span>' : ''}${otra ? '<span class="cs-tag pend">pendiente de revisión</span>' : ''}${st.orden === 'sugeridos' && st.prioridad?.get(p.id)?.motivo ? `<span class="cs-tag cs-motivo">${st.prioridad.get(p.id).motivo}</span>` : ''}</td>
         ${sistema}
         <td class="n"><input class="cs-qty" inputmode="decimal" autocomplete="off" aria-label="Stock contado de ${esc(p.nombre)}" value="${item ? item.stock_contado : ''}"></td>
         <td class="n cs-dif">${dif}</td>
@@ -221,6 +234,10 @@ const ControlStock = (() => {
         <span>Precio</span>
         <input type="number" id="cs-min" placeholder="desde" min="0" value="${esc(f.precioMin)}">
         <input type="number" id="cs-max" placeholder="hasta" min="0" value="${esc(f.precioMax)}">
+        <select id="cs-orden" aria-label="Orden">
+          <option value="nombre" ${st.orden === 'nombre' ? 'selected' : ''}>Orden: por nombre</option>
+          <option value="sugeridos" ${st.orden === 'sugeridos' ? 'selected' : ''}>Orden: sugeridos para contar</option>
+        </select>
         <select id="cs-ultimo" aria-label="Último control">
           ${[['', 'Último control: todos'], ['nunca', 'Nunca controlados'], ['7', 'Hace más de 7 días'], ['30', 'Hace más de 30 días'], ['90', 'Hace más de 90 días']]
             .map(([v, t]) => `<option value="${v}" ${f.ultimo === v ? 'selected' : ''}>${t}</option>`).join('')}
@@ -238,6 +255,7 @@ const ControlStock = (() => {
     }));
     ge('cs-min').addEventListener('input', e => { f.precioMin = e.target.value; refiltrar(); });
     ge('cs-max').addEventListener('input', e => { f.precioMax = e.target.value; refiltrar(); });
+    ge('cs-orden').addEventListener('change', e => { st.orden = e.target.value; refiltrar(); });
     ge('cs-ultimo').addEventListener('change', e => { f.ultimo = e.target.value; refiltrar(); });
     ge('cs-solo').addEventListener('change', e => { f.soloContados = e.target.checked; refiltrar(); });
 
@@ -595,7 +613,7 @@ const ControlStock = (() => {
     const user = window.SGA_Auth.getCurrentUser();
     const root = ge('cs-root');
     st = {
-      user, suc: user.sucursal_id || '1', limite: PAGINA, activa: null, panel: null,
+      user, suc: user.sucursal_id || '1', orden: 'nombre', limite: PAGINA, activa: null, panel: null,
       expandidos: new Set(), timer: null, cerrarModal: null,
       verSistema: window.SGA_Permisos.can('can_control_stock_ver_sistema'),
       puedeRevisar: user.rol === 'admin',

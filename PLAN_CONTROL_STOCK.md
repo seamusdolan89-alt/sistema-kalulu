@@ -1,7 +1,7 @@
 # Plan — módulo Control de Stock (conteo por tandas)
 
 Pedido del dueño: 13/12/2026. Estado: **los 4 pasos están en `dev` (no publicado). Falta probarlo en el local.**
-Pendiente: "Sugeridos" (orden de prioridad para contar) no se hizo.
+"Sugeridos" es un orden de la lista (ver `prioridades()` en el motor).
 
 ## Alcance
 Pantalla nueva `control_stock` (POS y Admin-POS). Contar de a tandas, revisar, ajustar e informar.

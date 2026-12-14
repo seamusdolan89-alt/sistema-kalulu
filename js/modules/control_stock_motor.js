@@ -291,8 +291,40 @@ const SGA_ControlStock = (() => {
     return ids;
   }
 
+  /**
+   * Qué conviene contar primero. Map producto -> { nivel (menor = antes), motivo, vendidos, ultimo }.
+   *   1 stock negativo · 2 queda poco y se vende (faltante probable) · 3 ya dio diferencia antes
+   *   4 el resto · 5 contado en los últimos 7 días (al fondo)
+   * Dentro de un mismo nivel manda lo que hace más que no se cuenta (nunca = primero).
+   */
+  function prioridades(sucursalId) {
+    const hace = dias => new Date(Date.now() - dias * 86400000).toISOString();
+    const vendidos = new Map(db().query(
+      `SELECT producto_id, -SUM(delta) AS n FROM stock_movimientos
+       WHERE sucursal_id = ? AND tipo = 'venta' AND fecha >= ? GROUP BY producto_id`, [sucursalId, hace(30)]
+    ).map(r => [r.producto_id, Number(r.n) || 0]));
+    const conDiferencia = new Set(db().query(
+      `SELECT DISTINCT producto_id FROM control_stock_items
+       WHERE sucursal_id = ? AND estado = 'aprobado' AND delta != 0`, [sucursalId]).map(r => r.producto_id));
+    const ultimo = ultimoControl(sucursalId);
+    const reciente = hace(7);
+
+    return new Map(db().query(
+      `SELECT p.id, p.stock_minimo, COALESCE(s.cantidad, 0) AS stock FROM productos p
+       LEFT JOIN stock s ON s.producto_id = p.id AND s.sucursal_id = ?`, [sucursalId]
+    ).map(p => {
+      const v = vendidos.get(p.id) || 0, u = ultimo.get(p.id) || '';
+      let nivel = 4, motivo = '';
+      if (u >= reciente) nivel = 5;
+      else if (p.stock < 0) { nivel = 1; motivo = 'stock negativo'; }
+      else if (v > 0 && p.stock <= Math.max(Number(p.stock_minimo) || 0, 2)) { nivel = 2; motivo = 'queda poco y se vende'; }
+      else if (conDiferencia.has(p.id)) { nivel = 3; motivo = 'ya dio diferencia'; }
+      return [p.id, { nivel, motivo, vendidos: v, ultimo: u }];
+    }));
+  }
+
   return {
-    pendientes, enComprasPausadas,
+    prioridades, pendientes, enComprasPausadas,
     ubicaciones, guardarUbicacion,
     abrirTanda, tandaAbierta, tanda, terminarTanda, itemsDeTanda, item,
     stockActual, ventasRecientes, conteoPendiente, registrarConteo,
