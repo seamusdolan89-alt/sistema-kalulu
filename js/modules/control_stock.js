@@ -779,11 +779,14 @@ const ControlStock = (() => {
     ge('cs-acciones').innerHTML = '';
     ge('cs-info').innerHTML = dato('Líneas sin resolver', pendientes.length)
       + (con.length ? dato('Con diferencia', con.length) + dato('A costo', plata(total)) : '');
+    // Redibujar no tiene que devolver la lista al principio.
+    const bajada = ge('cs-body').querySelector('.cs-revision')?.scrollTop || 0;
     ge('cs-body').innerHTML = `<div class="cs-revision">${!pendientes.length
       ? '<div class="cs-card cs-vacio">No hay conteos pendientes de revisión.</div>'
       : seccionSin + seccionCon}</div>`;
     st.lineas = { okas: okas.map(i => i.id), difs: difs.map(i => i.id) };
     renderInforme();
+    ge('cs-body').querySelector('.cs-revision').scrollTop = bajada;
   }
 
   // El informe se abre solo al terminar de resolver una tanda (o al elegirlo) y se va con "Cerrar"
@@ -865,6 +868,7 @@ const ControlStock = (() => {
   // ── Eventos ──────────────────────────────────────────────────────────────
   function alClic(e) {
     if (e.target.closest('#cs-modal')) return;
+    if (e.target.closest('#cs-volver')) { window.location.hash = '#inicio'; return; }
     const tab = e.target.closest('[data-tab]');
     if (tab) return cambiarTab(tab.dataset.tab);
     const rev = e.target.closest('[data-rev]');
@@ -985,7 +989,11 @@ const ControlStock = (() => {
     const tabs = [];
     if (!window.ADMIN_MODE) tabs.push(['contar', 'Contar']);
     if (st.puedeRevisar) tabs.push(['revision', 'Revisión']);
-    if (!tabs.length) { root.innerHTML = '<div class="alert alert-danger">Se cuenta desde el POS del local.</div>'; return; }
+    if (!tabs.length) {
+      ge('cs-body').innerHTML = '<div class="alert alert-danger">Se cuenta desde el POS del local.</div>';
+      root.addEventListener('click', alClic);
+      return;
+    }
     ge('cs-tabs').innerHTML = tabs.map(([v, t]) => `<button class="cs-hdr" data-tab="${v}">${t}</button>`).join('');
     root.addEventListener('click', alClic);
     root.addEventListener('keydown', alTeclear);

@@ -404,6 +404,17 @@ def main():
         assert campos.nth(2).input_value() == "4"
         print("OK 11: pausar + nueva venta, y retomar")
 
+        # 12: a pantalla completa, con Volver
+        tapa = "() => document.elementFromPoint(20, 300).closest('#cs-root') !== null"
+        assert js(tapa), "tapa el menu lateral"
+        foto("14-pantalla-completa")
+        page.click("#cs-volver")
+        page.wait_for_selector("#cs-root", state="detached")
+        assert js("() => location.hash") == "#inicio"
+        js("() => { location.hash = '#control_stock'; }")
+        page.wait_for_selector("#cs-scan")
+        print("OK 12: pantalla completa y Volver")
+
         # 9
         ctx2 = browser.new_context(viewport={"width": 1440, "height": 900})
         ctx2.route("**/*", block_firebase)
