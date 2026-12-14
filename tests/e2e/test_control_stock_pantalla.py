@@ -218,6 +218,31 @@ def main():
 
         assert js("() => window.SGA_DB.verificarIntegridadStock()") == []
 
+        # informe
+        page.evaluate("() => { window.location.hash = 'informes'; }")
+        page.wait_for_selector("#inf-sel-reporte")
+        page.select_option("#inf-sel-reporte", "control_stock")
+        hoy = js("() => new Date().toLocaleDateString('sv-SE')")
+        page.fill("#inf-desde", hoy)
+        page.fill("#inf-hasta", hoy)
+        page.click("#inf-btn-generar")
+        page.wait_for_selector("#inf-btn-pdf")
+        texto = page.locator("#inf-results").inner_text()
+        for esperado in ("Productos contados", "Faltante a costo", "Por categoría", "ZZ Yerba", "ZZ Bebidas"):
+            assert esperado.lower() in texto.lower(), (esperado, texto[:1500])
+        d = js("""async (s) => { const M = await import('/js/modules/control_stock_informe.js?v=1');
+          const r = M.analizar({ sucursalId: s, desde: '2000-01-01', hasta: '2100-01-01' });
+          return { resumen: r.resumen, cob: r.cobertura[0].productos, tandas: r.tandas.length }; }""", suc)
+        r = d["resumen"]
+        # za 0, zc 0, zd -2 (costo 20), zb -1 (costo 50)
+        assert (r["contados"], r["sinDif"], r["faltante"]["unidades"], r["faltante"]["costo"], r["neto"]) == (4, 2, 3, 90, -90), r
+        assert d["cob"] == 4 and d["tandas"] == 1, d
+        js("() => { window.__pdf = null; window.SGA_Impresion.imprimirHTML = h => { window.__pdf = h; return Promise.resolve(); }; }")
+        page.click("#inf-btn-pdf")
+        assert "ZZ Yerba" in js("() => window.__pdf")
+        foto("7-informe")
+        print("OK informe: totales, pantalla y PDF")
+
         # 9
         ctx2 = browser.new_context(viewport={"width": 1440, "height": 900})
         ctx2.route("**/*", block_firebase)
