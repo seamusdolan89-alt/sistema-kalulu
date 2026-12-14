@@ -205,7 +205,17 @@ def main():
         boton_modal("Terminar tanda")
         page.wait_for_selector('[data-rev="ok-todos"]')
         foto("5-revision")
+        sec_sin, sec_con = page.locator("#cs-sec-sin"), page.locator("#cs-sec-con")
+        assert sec_sin.locator("tbody tr").count() == 2 and sec_con.locator("tbody tr").count() == 2
+        assert "ZZ Agua 500ml" in sec_sin.inner_text()
+        assert sec_sin.bounding_box()["y"] < sec_con.bounding_box()["y"], "primero las sin diferencia"
         page.click('[data-rev="ok-todos"]')
+        assert sec_sin.locator("tbody tr").count() == 0, "despues del OK la seccion se pliega"
+        assert "Todos verificados" in sec_sin.inner_text()
+        sec_sin.locator('[data-rev="plegar-sin"]').click()
+        assert sec_sin.locator("tbody tr").count() == 2 and "Verificado" in sec_sin.inner_text()
+        sec_sin.locator('[data-rev="plegar-sin"]').click()
+        foto("9-secciones")
         assert page.locator("#cs-body tr[data-item]").count() == 2
         editar = page.locator("#cs-body tr", has_text="ZZ Yerba").locator("[data-editar]")
         editar.fill("1")

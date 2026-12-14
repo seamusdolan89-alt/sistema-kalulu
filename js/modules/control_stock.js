@@ -495,52 +495,90 @@ const ControlStock = (() => {
   }
 
   // ── Revisión ─────────────────────────────────────────────────────────────
+  // Dos secciones: primero lo que coincide (se da OK de una vez y se pliega), después las diferencias.
+  // Lo ya aprobado de una tanda que sigue en revisión queda a la vista, marcado como resuelto.
   function renderRevision() {
-    const lineas = Motor.pendientes(st.suc);
-    const okas = lineas.filter(i => i.delta === 0);
-    const difs = lineas.filter(i => i.delta !== 0);
+    const pendientes = Motor.pendientes(st.suc);
+    const tandas = [...new Set(pendientes.map(i => i.tanda_id))];
+    if (st.sinAbierta !== null && !pendientes.length) st.sinAbierta = null;
+    const lineas = tandas.flatMap(t => Motor.itemsDeTanda(t));
     const usuarios = new Map(db().query('SELECT id, nombre FROM usuarios').map(u => [u.id, u.nombre]));
+    const sin = lineas.filter(i => i.delta === 0);
+    const con = lineas.filter(i => i.delta !== 0);
+    const pend = lista => lista.filter(i => i.estado === 'pendiente');
+    const okas = pend(sin), difs = pend(con);
+
     const netoGrupo = new Map();
-    difs.forEach(i => {
+    con.forEach(i => {
       const g = st.unidadDe.get(i.producto_id);
       netoGrupo.set(g, (netoGrupo.get(g) || 0) + i.delta);
     });
     const valor = i => i.costo_unitario == null ? null : i.delta * i.costo_unitario;
-    const total = difs.reduce((s, i) => s + (valor(i) || 0), 0);
-    const sinCosto = difs.filter(i => valor(i) == null).length;
+    const total = con.reduce((s, i) => s + (valor(i) || 0), 0);
+    const sinCosto = con.filter(i => valor(i) == null).length;
+    const producto = i => st.prods.get(i.producto_id) || { nombre: '(producto eliminado)', codigo: '' };
+    const quien = i => `<td>${esc(usuarios.get(i.usuario_id) || '—')}<br><small>${fecha(i.fecha_conteo)}</small></td>`;
 
-    const filas = difs.map(i => {
-      const p = st.prods.get(i.producto_id) || { nombre: '(producto eliminado)', codigo: '' };
+    const filasSin = sin.map(i => `<tr ${i.estado === 'pendiente' ? `data-item="${esc(i.id)}"` : ''}>
+      <td>${esc(producto(i).codigo || '')}</td><td>${esc(producto(i).nombre)}</td>
+      <td class="n">${num(i.stock_sistema)}</td><td class="n">${num(i.stock_contado)}</td>${quien(i)}
+      <td class="n">${i.estado === 'pendiente'
+        ? '<button class="cs-btn" data-rev="descartar" title="Para volver a contarlo">Descartar</button>'
+        : '<span class="ok">✔ Verificado</span>'}</td></tr>`).join('');
+
+    const filasCon = con.map(i => {
       const g = st.unidadDe.get(i.producto_id);
       const unidad = st.unidades.find(u => u.id === g);
+      const abierta = i.estado === 'pendiente';
       const marcas = [];
-      if (Motor.necesitaReconteo(i)) marcas.push('<span class="cs-tag pausada">hubo otro ajuste: recontar</span>');
-      if (st.pausados.has(i.producto_id)) marcas.push('<span class="cs-tag pausada">en compra pausada</span>');
+      if (abierta && Motor.necesitaReconteo(i)) marcas.push('<span class="cs-tag pausada">hubo otro ajuste: recontar</span>');
+      if (abierta && st.pausados.has(i.producto_id)) marcas.push('<span class="cs-tag pausada">en compra pausada</span>');
       if (unidad?.miembros.length) marcas.push(`<span class="cs-tag pend">grupo ${esc(st.prods.get(g).nombre)}: neto ${conSigno(netoGrupo.get(g))}</span>`);
       if (i.contado_original != null) marcas.push(`<span class="cs-tag">editado (decía ${num(i.contado_original)})</span>`);
-      return `<tr data-item="${esc(i.id)}">
-        <td>${esc(p.codigo || '')}</td><td>${esc(p.nombre)} ${marcas.join(' ')}</td>
+      return `<tr ${abierta ? `data-item="${esc(i.id)}"` : ''}>
+        <td>${esc(producto(i).codigo || '')}</td><td>${esc(producto(i).nombre)} ${marcas.join(' ')}</td>
         <td class="n">${num(i.stock_sistema)}</td>
-        <td class="n"><input class="cs-qty" data-editar inputmode="decimal" value="${i.stock_contado}" aria-label="Stock contado"></td>
+        <td class="n">${abierta
+          ? `<input class="cs-qty" data-editar inputmode="decimal" value="${i.stock_contado}" aria-label="Stock contado">`
+          : num(i.stock_contado)}</td>
         <td class="n mal cs-dif">${conSigno(i.delta)}</td>
-        <td class="n cs-valor">${valor(i) == null ? 'sin costo' : plata(valor(i))}</td>
-        <td>${esc(usuarios.get(i.usuario_id) || '—')}<br><small>${fecha(i.fecha_conteo)}</small></td>
-        <td class="n"><button class="cs-btn pri" data-rev="aprobar">Aprobar</button>
-          <button class="cs-btn" data-rev="descartar" title="No ajustar: para volver a contar">Descartar</button></td></tr>`;
+        <td class="n cs-valor">${valor(i) == null ? 'sin costo' : plata(valor(i))}</td>${quien(i)}
+        <td class="n">${abierta
+          ? `<button class="cs-btn pri" data-rev="aprobar">Aprobar</button>
+             <button class="cs-btn" data-rev="descartar" title="No ajustar: para volver a contar">Descartar</button>`
+          : '<span class="ok">✔ Ajustado</span>'}</td></tr>`;
     }).join('');
 
-    ge('cs-info').innerHTML = `${lineas.length} líneas sin resolver`;
-    ge('cs-body').innerHTML = !lineas.length ? '<div class="cs-vacio" style="margin-bottom:10px;">No hay conteos pendientes de revisión.</div>' : `
-      <div class="cs-card" style="display:flex;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-        <span><b>${okas.length}</b> sin diferencia</span>
-        ${okas.length ? `<button class="cs-btn pri" data-rev="ok-todos">Dar OK a los ${okas.length}</button>` : ''}
-        <span style="margin-left:auto;"><b>${difs.length}</b> con diferencia · a costo: <b class="${total < 0 ? 'mal' : ''}">${plata(total)}</b>${sinCosto ? ` (${sinCosto} sin costo)` : ''}</span>
-        ${difs.length ? '<button class="cs-btn" data-rev="todas">Aprobar todas las diferencias</button>' : ''}
-      </div>
-      ${difs.length ? `<table><thead><tr><th>Código</th><th>Descripción</th><th class="n">Sistema</th><th class="n">Contado</th>
-        <th class="n">Diferencia</th><th class="n">A costo</th><th>Contó</th><th class="n">Acciones</th></tr></thead><tbody>${filas}</tbody></table>` : ''}`;
+    // Sin nada por confirmar, la sección de coincidencias se pliega sola.
+    const verSin = st.sinAbierta ?? okas.length > 0;
+    const seccionSin = !sin.length ? '' : `
+      <section class="cs-card" id="cs-sec-sin" style="margin-bottom:10px;">
+        <div class="cs-panel-fila">
+          <button class="cs-exp" data-rev="plegar-sin" aria-expanded="${verSin}" aria-label="Mostrar u ocultar">${verSin ? '−' : '+'}</button>
+          <b>Sin diferencia (${sin.length})</b>
+          ${okas.length ? `<button class="cs-btn pri" style="margin-left:auto;" data-rev="ok-todos">Dar OK a los ${okas.length}</button>`
+            : '<span class="ok" style="margin-left:auto;">✔ Todos verificados</span>'}
+        </div>
+        ${verSin ? `<table style="margin-top:8px;"><thead><tr><th>Código</th><th>Descripción</th><th class="n">Sistema</th><th class="n">Contado</th>
+          <th>Contó</th><th class="n">Acciones</th></tr></thead><tbody>${filasSin}</tbody></table>` : ''}
+      </section>`;
+    const seccionCon = !con.length ? '' : `
+      <section class="cs-card" id="cs-sec-con">
+        <div class="cs-panel-fila">
+          <b>Con diferencia (${con.length})</b>
+          <span>a costo: <b class="${total < 0 ? 'mal' : ''}">${plata(total)}</b>${sinCosto ? ` (${sinCosto} sin costo)` : ''}</span>
+          ${difs.length ? `<button class="cs-btn pri" style="margin-left:auto;" data-rev="todas">Aprobar ${difs.length === 1 ? 'la diferencia' : `las ${difs.length} diferencias`}</button>` : ''}
+        </div>
+        <table style="margin-top:8px;"><thead><tr><th>Código</th><th>Descripción</th><th class="n">Sistema</th><th class="n">Contado</th>
+          <th class="n">Diferencia</th><th class="n">A costo</th><th>Contó</th><th class="n">Acciones</th></tr></thead><tbody>${filasCon}</tbody></table>
+      </section>`;
+
+    ge('cs-info').innerHTML = `${pendientes.length} líneas sin resolver`;
+    ge('cs-body').innerHTML = !pendientes.length
+      ? '<div class="cs-vacio" style="margin-bottom:10px;">No hay conteos pendientes de revisión.</div>'
+      : seccionSin + seccionCon;
     st.lineas = { okas: okas.map(i => i.id), difs: difs.map(i => i.id) };
-    renderInforme(!lineas.length);
+    renderInforme(!pendientes.length);
   }
 
   // Informe de la tanda resuelta, a la vista (el mismo que se imprime), y acceso a las anteriores.
@@ -594,9 +632,13 @@ const ControlStock = (() => {
   }
 
   async function accionRevision(accion, itemId) {
+    if (accion === 'plegar-sin') {
+      st.sinAbierta = !(st.sinAbierta ?? st.lineas.okas.length > 0);
+      return renderRevision();
+    }
     if (accion === 'aprobar') return aprobar([itemId]);
     if (accion === 'pdf') return (window.SGA_Impresion || Impresion).imprimirHTML(documentoInforme(st.informe));
-    if (accion === 'ok-todos') return aprobar(st.lineas.okas);
+    if (accion === 'ok-todos') { st.sinAbierta = null; return aprobar(st.lineas.okas); }
     if (accion === 'todas') {
       const ok = await preguntar(`Se va a ajustar el stock de <b>${st.lineas.difs.length}</b> productos. ¿Seguro?`,
         [{ v: 'si', t: 'Aprobar y ajustar' }]);
@@ -713,7 +755,7 @@ const ControlStock = (() => {
       expandidos: new Set(), timer: null, cerrarModal: null,
       puedeVer: window.SGA_Permisos.can('can_control_stock_ver_sistema'),
       verSistema: window.SGA_Permisos.can('can_control_stock_ver_sistema'),
-      informe: null,
+      informe: null, sinAbierta: null,
       puedeRevisar: user.rol === 'admin',
       filtros: { categorias: new Set(), proveedores: new Set(), precioMin: '', precioMax: '', ultimo: '', soloContados: false },
     };
