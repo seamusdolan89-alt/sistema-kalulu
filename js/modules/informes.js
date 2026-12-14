@@ -11,6 +11,8 @@ import Familia from './familia.js';
 // Unica via de impresion de etiquetas (marca "ultima impresion"): la usa "Bajas de Precio".
 import Etiquetas from './etiquetas.js';
 import CodigosProveedor from './codigos_proveedor.js';
+import * as ControlStockInforme from './control_stock_informe.js?v=1';
+import Impresion from './impresion.js';
 
 const Informes = (() => {
   'use strict';
@@ -20,6 +22,7 @@ const Informes = (() => {
     { id: 'analitica_producto', label: 'Análisis de Productos' },
     { id: 'ventas_transaccion', label: 'Ventas por Transacción' },
     { id: 'quiebres_stock',     label: 'Quiebres de Stock' },
+    { id: 'control_stock',      label: 'Controles de Stock' },
     { id: 'ventas_vendedor',    label: 'Ventas por Vendedor' },
     { id: 'aging_cc',           label: 'Aging Cuenta Corriente' },
     { id: 'resumen_diario',     label: 'Resumen Diario de Caja' },
@@ -95,6 +98,7 @@ const Informes = (() => {
     bajasSoloStock: false,
     quiebresOcultarPausados: false, // "Quiebres de Stock": no mostrar los de reposición pausada
     quiebresInfo: null,             // desde cuándo hay historial de movimientos
+    controlTanda: '',               // "Controles de Stock": '' = todas las tandas del período
   };
 
   const ge  = (id) => document.getElementById(id);
@@ -1207,6 +1211,10 @@ const Informes = (() => {
             state.data = queryQuiebresStock();
             resultsEl.innerHTML = renderQuiebresStock(state.data);
             break;
+          case 'control_stock':
+            state.data = queryControlStock();
+            resultsEl.innerHTML = renderControlStock(state.data);
+            break;
           case 'ventas_vendedor':
             state.data = queryVentasVendedor();
             resultsEl.innerHTML = renderVentasVendedor(state.data);
@@ -1252,6 +1260,7 @@ const Informes = (() => {
             resultsEl.innerHTML = `<div class="inf-error">Reporte no reconocido.</div>`;
         }
         attachExportListeners();
+        attachControlStockListeners();
         attachBajasListeners();
         attachQuiebresListeners();
         attachSalidasListeners();
@@ -1404,6 +1413,34 @@ const Informes = (() => {
           activó esta función: no hay datos de accesos anteriores.
         </p>`}
     `;
+  }
+
+  // ── REPORT: Controles de Stock (cálculo y PDF en control_stock_informe.js) ────
+  function queryControlStock() {
+    return ControlStockInforme.analizar({
+      sucursalId: state.sucursalId || state.user?.sucursal_id || '1',
+      desde: toUTC(state.desde), hasta: toUTC(addOneDay(state.hasta)), tandaId: state.controlTanda,
+    });
+  }
+
+  function renderControlStock(d) {
+    return `
+      ${reportHeader('Controles de Stock')}
+      <div style="display:flex;gap:10px;align-items:center;padding:8px 20px;flex-wrap:wrap;">
+        <select id="inf-control-tanda" style="width:auto;" aria-label="Tanda">
+          <option value="">Todas las tandas del período</option>
+          ${d.tandas.map(t => `<option value="${esc(t.id)}" ${t.id === d.tandaId ? 'selected' : ''}>Tanda del ${esc(fmtFechaHora(t.inicio))}</option>`).join('')}
+        </select>
+        <button id="inf-btn-pdf" class="btn btn-sm btn-primary">↓ PDF</button>
+      </div>
+      <div style="padding:0 20px 16px;">${ControlStockInforme.cuerpoHTML(d)}</div>`;
+  }
+
+  function attachControlStockListeners() {
+    ge('inf-control-tanda')?.addEventListener('change', e => { state.controlTanda = e.target.value; generar(); });
+    // La impresión del navegador permite "Guardar como PDF". Se llama por window para que un test la espíe.
+    ge('inf-btn-pdf')?.addEventListener('click', () =>
+      (window.SGA_Impresion || Impresion).imprimirHTML(ControlStockInforme.documento(state.data, `Período: ${fmtPeriodo()}`)));
   }
 
   // ── REPORT: Bajas de Precio (etiquetas de oferta) ─────────────────────────────
@@ -3095,6 +3132,9 @@ const Informes = (() => {
         r.costo_actual, r.precio_actual, r.stock_actual, r.cant_vendida,
         r.costo_total, r.venta_total, r.utilidad, r.margen_pct]);
       return { title, periodo, headers, data };
+    }
+    if (rep === 'control_stock') {
+      return { title, periodo, ...ControlStockInforme.filasExcel(rows) };
     }
     if (rep === 'ventas_transaccion') {
       const headers = ['N° Venta','Fecha','Hora','Vendedor','Subtotal','Descuento','Total','Forma de pago','Cliente'];
