@@ -1,66 +1,88 @@
 <!-- views/control_stock.html — Control de stock por tandas -->
 <style>
-#cs-root { display:flex; flex-direction:column; gap:10px; }
-#cs-root .cs-top { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
-#cs-root h2 { margin:0; }
-#cs-root .cs-tabs { display:flex; gap:4px; }
-#cs-root .cs-tab { border:1px solid #d0d7de; background:#fff; padding:6px 16px; border-radius:6px; cursor:pointer; font-weight:600; }
-#cs-root .cs-tab.on { background:#1d4ed8; border-color:#1d4ed8; color:#fff; }
-#cs-root .cs-info { font-size:13px; color:#555; margin-left:auto; }
-#cs-root .cs-scanwrap { position:relative; max-width:520px; }
-#cs-root #cs-scan { width:100%; padding:10px 14px; font-size:1.05em; border:2px solid #1d4ed8; border-radius:8px; }
-#cs-root #cs-dd { display:none; position:absolute; z-index:30; left:0; right:0; max-height:320px; overflow:auto; background:#fff; border:1px solid #ccc; border-radius:0 0 8px 8px; box-shadow:0 8px 20px rgba(0,0,0,.12); }
-#cs-root .sri { padding:8px 14px; cursor:pointer; display:flex; justify-content:space-between; border-bottom:1px solid #f0f0f0; font-size:.9em; }
+/* Misma línea que Compras: encabezado oscuro con las acciones, franja de resumen, buscador a todo
+   el ancho y tabla con títulos grises. */
+#cs-root { margin:calc(-1 * var(--spacing-xl)); font-size:13px; }
+#cs-root .cs-cabecera { box-shadow:0 2px 8px rgba(0,0,0,.25); }
+#cs-root .cs-header { background:linear-gradient(135deg, #1a2e4a 0%, #1e3a5f 100%); color:#fff; padding:10px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+#cs-root .cs-titulo { margin:0; color:#fff; font-size:15px; font-weight:800; letter-spacing:.03em; text-transform:uppercase; }
+#cs-root .cs-breadcrumb { display:flex; align-items:center; gap:6px; margin-top:2px; font-size:11px; color:rgba(255,255,255,.65); }
+#cs-root .cs-modulo { font-size:10px; font-weight:700; padding:2px 8px; border-radius:10px; background:#43a047; color:#fff; letter-spacing:.03em; }
+#cs-root .cs-header-right, #cs-root .cs-tabs, #cs-root #cs-acciones { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+#cs-root .cs-tabs { margin-right:12px; }
+#cs-root .cs-hdr { background:rgba(255,255,255,.12); color:#fff; border:1px solid rgba(255,255,255,.3); padding:5px 14px; border-radius:6px; font-size:12px; font-weight:500; cursor:pointer; }
+#cs-root .cs-hdr:hover { background:rgba(255,255,255,.22); }
+#cs-root .cs-hdr.on { background:#fff; border-color:#fff; color:#1a2e4a; font-weight:700; }
+#cs-root .cs-hdr.principal { background:#1565c0; border-color:#1565c0; font-weight:700; }
+#cs-root .cs-resumen { background:#1a2744; color:#fff; display:flex; flex-wrap:wrap; padding:6px 20px; min-height:44px; align-items:center; }
+#cs-root .cs-dato { padding:0 14px; border-left:1px solid rgba(255,255,255,.14); }
+#cs-root .cs-dato:first-child { padding-left:0; border-left:none; }
+#cs-root .cs-dato small { display:block; font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:rgba(255,255,255,.55); }
+#cs-root .cs-dato b { font-size:13px; }
+#cs-root .cs-scanwrap { position:relative; background:#fff; padding:10px 16px; border-bottom:1px solid #d0d7e3; }
+#cs-root #cs-scan { width:100%; padding:9px 14px; font-size:14px; border:1px solid #c5cfdd; border-radius:8px; }
+#cs-root #cs-scan:focus { outline:none; border-color:#1565c0; box-shadow:0 0 0 3px rgba(21,101,192,.18); }
+#cs-root #cs-dd { display:none; position:absolute; z-index:30; left:16px; right:16px; top:calc(100% - 9px); max-height:320px; overflow:auto; background:#fff; border:1px solid #ccc; border-radius:0 0 8px 8px; box-shadow:0 8px 20px rgba(0,0,0,.12); }
+#cs-root .sri { padding:8px 14px; cursor:pointer; display:flex; justify-content:space-between; border-bottom:1px solid #f0f0f0; font-size:.95em; }
 #cs-root .sri:hover, #cs-root .sri.cv2-dd-item-hl { background:#eef4ff; }
 #cs-root .sri-nombre { font-weight:600; }
-#cs-root .sri-codigo, #cs-root .sri-stock-warn { font-size:.8em; color:#888; }
-#cs-root .cs-filtros { display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:13px; }
-#cs-root .cs-filtros select, #cs-root .cs-filtros input { width:auto; flex:0 0 auto; padding:5px 8px; font-size:13px; }
+#cs-root .sri-codigo, #cs-root .sri-stock-warn { font-size:.85em; color:#888; }
+#cs-root .cs-filtros { display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:#fff; padding:8px 16px; border-bottom:1px solid #d0d7e3; color:#43526a; }
+#cs-root .cs-filtros select, #cs-root .cs-filtros input { width:auto; flex:0 0 auto; padding:5px 8px; font-size:12px; }
 #cs-root .cs-filtros input[type=number] { width:96px; }
 #cs-root .cs-filtros input[type=checkbox] { width:auto; }
 #cs-root .cs-multi { position:relative; }
 #cs-root .cs-multi > summary { list-style:none; cursor:pointer; border:1px solid #d0d7de; border-radius:6px; padding:5px 10px; background:#fff; }
 #cs-root .cs-multi > div { position:absolute; z-index:25; top:100%; left:0; min-width:220px; max-height:260px; overflow:auto; background:#fff; border:1px solid #ccc; border-radius:6px; padding:8px; box-shadow:0 8px 20px rgba(0,0,0,.12); }
 #cs-root .cs-multi label { display:flex; gap:6px; align-items:center; padding:2px 0; white-space:nowrap; }
-#cs-root table { width:100%; border-collapse:collapse; background:#fff; font-size:14px; }
-#cs-root th { text-align:left; padding:7px 8px; border-bottom:2px solid #ddd; font-size:12px; color:#555; position:sticky; top:0; background:#fff; z-index:5; }
-#cs-root td { padding:5px 8px; border-bottom:1px solid #eee; vertical-align:middle; }
+#cs-root table { width:100%; border-collapse:collapse; background:#fff; font-size:13px; }
+#cs-root th { text-align:left; padding:8px 12px; border-bottom:2px solid #e0e6ee; background:#f8f9fb; font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:#607080; }
+#cs-root td { padding:7px 12px; border-bottom:1px solid #eef0f3; color:#2a3a4a; vertical-align:middle; }
 #cs-root th.n, #cs-root td.n { text-align:right; white-space:nowrap; }
 #cs-root tr.activa > td { background:#fff6cc; }
 #cs-root tr.miembro > td { background:#f8fafc; }
-#cs-root tr.miembro > td.cs-desc { padding-left:34px; }
+#cs-root tr.miembro > td.cs-desc { padding-left:38px; }
 #cs-root tr.miembro.activa > td { background:#fff6cc; }
 #cs-root tr.ref .cs-nombre { font-weight:700; }
 #cs-root .cs-exp { width:20px; height:20px; border:1px solid #888; background:#fff; border-radius:3px; cursor:pointer; line-height:1; padding:0; margin-right:6px; font-weight:700; }
-#cs-root .cs-qty { width:90px; padding:5px 8px; text-align:right; font-size:15px; }
+#cs-root .cs-qty { width:90px; padding:5px 8px; text-align:right; font-size:15px; border:1px solid #d0d7de; border-radius:8px; }
 #cs-root .cs-bultos { display:inline-flex; gap:5px; align-items:center; }
-#cs-root .cs-bultos input { width:60px; flex:0 0 auto; padding:5px 6px; text-align:right; font-size:15px; }
+#cs-root .cs-bultos input { width:60px; flex:0 0 auto; padding:5px 6px; text-align:right; font-size:15px; border:1px solid #d0d7de; border-radius:8px; }
 #cs-root .cs-bultos .cs-eq { min-width:46px; text-align:left; }
 #cs-root .cs-detalle { display:block; color:#666; font-weight:400; white-space:normal; }
-#cs-root .cs-tag { display:inline-block; font-size:10px; font-weight:700; border-radius:4px; padding:1px 6px; margin-left:6px; background:#eee; color:#555; }
-#cs-root .cs-tag.pausada { background:#ffe0b2; color:#a84300; }
-#cs-root .cs-tag.pend { background:#e0ecff; color:#1d4ed8; }
+#cs-root .cs-tag { display:inline-block; font-size:10px; font-weight:700; border-radius:10px; padding:1px 8px; margin-left:6px; background:#eceff1; color:#546e7a; }
+#cs-root .cs-tag.pausada { background:#fff3e0; color:#e65100; }
+#cs-root .cs-tag.pend { background:#e3f2fd; color:#1565c0; }
 #cs-root tr.pausada > td.cs-desc { box-shadow:inset 4px 0 0 #ff8f00; }
-#cs-root .ok { color:#1b7f3b; font-weight:700; }
+#cs-root .ok { color:#2e7d32; font-weight:700; }
 #cs-root .mal { color:#c62828; font-weight:700; }
-#cs-root .cs-btn { border:1px solid #d0d7de; background:#fff; border-radius:5px; padding:4px 9px; cursor:pointer; font-size:13px; }
-#cs-root .cs-btn.pri { background:#1d4ed8; border-color:#1d4ed8; color:#fff; font-weight:600; }
+#cs-root .cs-btn { border:1px solid #d0d7de; background:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; font-size:12px; font-weight:600; color:#43526a; }
+#cs-root .cs-btn.pri { background:#1565c0; border-color:#1565c0; color:#fff; font-weight:700; }
 #cs-root tr.cs-panel > td { background:#fff8e1; padding:10px 14px; }
 #cs-root .cs-panel-fila { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
 #cs-root .cs-ubic { display:flex; gap:6px; align-items:center; }
 #cs-root .cs-ubic input { width:70px; flex:0 0 auto; padding:4px 6px; text-align:right; }
-#cs-root .cs-vacio { padding:24px; text-align:center; color:#888; background:#fff; }
-#cs-root .cs-card { background:#fff; border:1px solid #e5e7eb; border-radius:8px; padding:12px 14px; }
+#cs-root .cs-vacio { padding:24px; text-align:center; color:#8090a0; background:#fff; }
+#cs-root .cs-revision { padding:16px 20px; }
+#cs-root .cs-card { background:#fff; border-radius:10px; box-shadow:0 1px 6px rgba(0,0,0,.08); padding:12px 14px; }
 #cs-modal { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:2000; }
 #cs-modal .cs-caja { background:#fff; border-radius:10px; padding:20px 24px; max-width:420px; width:90%; }
 #cs-modal .cs-botones { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; flex-wrap:wrap; }
 </style>
 
 <div id="cs-root">
-  <div class="cs-top">
-    <h2>Control de Stock</h2>
-    <div class="cs-tabs" id="cs-tabs"></div>
-    <div class="cs-info" id="cs-info"></div>
+  <div class="cs-cabecera">
+    <div class="cs-header">
+      <div>
+        <h2 class="cs-titulo" id="cs-titulo">Control de Stock</h2>
+        <div class="cs-breadcrumb"><span>📦 Gestión de Stock</span><span class="cs-modulo">Módulo Inventario</span></div>
+      </div>
+      <div class="cs-header-right">
+        <div class="cs-tabs" id="cs-tabs"></div>
+        <div id="cs-acciones"></div>
+      </div>
+    </div>
+    <div class="cs-resumen" id="cs-info"></div>
   </div>
   <div id="cs-body"></div>
 </div>

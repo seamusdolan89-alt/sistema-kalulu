@@ -107,6 +107,7 @@ def main():
         page.wait_for_timeout(400)
 
         print("--- Pausar A MITAD de la vinculación (antes de confirmar) ---")
+        assert page.locator("#cv2-btn-pausar").is_visible()
         assert "nueva venta" in page.locator("#cv2-btn-pausar").inner_text()
         page.locator("#cv2-btn-pausar").click()
         page.wait_for_timeout(400)
