@@ -512,8 +512,7 @@ const ComprasV2 = (() => {
       btn.classList.toggle('active', state.modoRemito);
       btn.setAttribute('aria-checked', state.modoRemito ? 'true' : 'false');
     }
-    const pausarBtn = ge('cv2-btn-pausar');
-    if (pausarBtn) pausarBtn.style.display = state.modoRemito ? 'none' : '';
+    actualizarBtnPausar();
     renderCabeceraFields();
   }
 
@@ -757,7 +756,16 @@ const ComprasV2 = (() => {
   }
 
   // ── Cart render ──────────────────────────────────────────────────────────────
+  // Sin productos la compra no empezó: no hay nada que pausar. Remitos y ediciones no se pausan.
+  function actualizarBtnPausar() {
+    const btn = ge('cv2-btn-pausar');
+    if (!btn) return;
+    const sePausa = state.items.length && !state.modoRemito && !state.editandoCompraId && !state.editandoRemitoId;
+    btn.style.display = sePausa ? '' : 'none';
+  }
+
   function renderCart() {
+    actualizarBtnPausar();
     const tbody = ge('cv2-cart-body');
     const empty = ge('cv2-cart-empty');
     const table = ge('cv2-cart-table');
@@ -2558,7 +2566,7 @@ const ComprasV2 = (() => {
     const headerTitle = document.querySelector('.cv2-header-title');
     if (headerTitle) headerTitle.textContent = 'Compras — Editando Compra';
     ge('cv2-btn-pausadas')?.style.setProperty('display', 'none');
-    ge('cv2-btn-pausar')?.style.setProperty('display', 'none');
+    actualizarBtnPausar();
     ge('cv2-btn-remitos-pendientes')?.style.setProperty('display', 'none');
 
     window.SGA_Utils.showNotification('Compra cargada para editar', 'info');
@@ -3840,7 +3848,7 @@ const ComprasV2 = (() => {
       sinFact.closest('.cv2-sinf-toggle-wrap')?.style.setProperty('display', 'none');
     }
     ge('cv2-btn-pausadas')?.style.setProperty('display', 'none');
-    ge('cv2-btn-pausar')?.style.setProperty('display', 'none');
+    actualizarBtnPausar();
     ge('cv2-btn-remitos-pendientes')?.style.setProperty('display', 'none');
 
     const editBanner = ge('cv2-editando-banner');

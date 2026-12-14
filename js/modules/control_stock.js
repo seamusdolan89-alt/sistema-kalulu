@@ -348,25 +348,38 @@ const ControlStock = (() => {
     sumarDesglose();
   }
 
+  // Franja de resumen, igual que la del carrito de compras: etiqueta chica y valor.
+  const dato = (titulo, valor) => `<div class="cs-dato"><small>${titulo}</small><b>${valor}</b></div>`;
+
   function renderInfo() {
     const el = ge('cs-info');
     if (!el) return;
     const items = [...st.enTanda.values()];
-    const dif = items.filter(i => i.delta !== 0).length;
-    const modo = st.puedeVer
-      ? `<button class="cs-btn" id="cs-modo">${st.verSistema ? 'Modo empleado' : 'Salir de modo empleado'}</button> ` : '';
-    const pausa = st.tab === 'contar' ? '<button class="cs-btn" id="cs-pausar">⏸ Pausar + nueva venta</button> ' : '';
-    el.innerHTML = modo + pausa + (st.tanda
-      ? `Tanda del ${fecha(st.tanda.fecha_inicio)} · <b>${items.length}</b> contados · <b>${dif}</b> con diferencia
-         <button class="cs-btn pri" id="cs-terminar">Terminar tanda</button>`
-      : 'Sin tanda abierta: empieza sola con el primer conteo.');
+    el.innerHTML = st.tanda
+      ? dato('Tanda', fecha(st.tanda.fecha_inicio)) + dato('Contados', items.length)
+        + dato('Con diferencia', items.filter(i => i.delta !== 0).length)
+      : dato('Tanda', 'Sin abrir: empieza con el primer conteo');
+    ge('cs-acciones').innerHTML = [
+      st.puedeVer ? `<button class="cs-hdr" id="cs-modo">${st.verSistema ? 'Modo empleado' : 'Salir de modo empleado'}</button>` : '',
+      '<button class="cs-hdr" id="cs-pausar" style="display:none">⏸ Pausar + nueva venta</button>',
+      st.tanda ? '<button class="cs-hdr principal" id="cs-terminar">Terminar tanda</button>' : '',
+    ].join('');
     ge('cs-modo')?.addEventListener('click', () => {
       st.verSistema = !st.verSistema;
       mostrarTabs();
       cambiarTab('contar');
     });
     ge('cs-terminar')?.addEventListener('click', terminar);
-    ge('cs-pausar')?.addEventListener('click', pausar);
+    ge('cs-pausar').addEventListener('click', pausar);
+    mostrarPausa();
+  }
+
+  // Sin nada contado ni escrito el control no empezó: no hay qué pausar.
+  function mostrarPausa() {
+    const boton = ge('cs-pausar');
+    if (!boton) return;
+    const escrito = [...(ge('cs-tabla')?.querySelectorAll('input') || [])].some(i => i.value !== i.defaultValue);
+    boton.style.display = st.tanda || escrito ? '' : 'none';
   }
 
   function multi(nombre, titulo, opciones) {
@@ -393,7 +406,7 @@ const ControlStock = (() => {
         <input type="text" id="cs-scan" placeholder="Escaneá o escribí un producto…" autocomplete="off">
         <div id="cs-dd"></div>
       </div>
-      <div class="cs-filtros" style="margin:10px 0;">
+      <div class="cs-filtros">
         ${multi('categorias', 'Categoría', cats)}
         ${multi('proveedores', 'Proveedor', provs)}
         <span>Precio</span>
@@ -742,7 +755,7 @@ const ControlStock = (() => {
     // Sin nada por confirmar, la sección de coincidencias se pliega sola.
     const verSin = st.sinAbierta ?? okas.length > 0;
     const seccionSin = !sin.length ? '' : `
-      <section class="cs-card" id="cs-sec-sin" style="margin-bottom:10px;">
+      <section class="cs-card" id="cs-sec-sin" style="margin-bottom:12px;">
         <div class="cs-panel-fila">
           <button class="cs-exp" data-rev="plegar-sin" aria-expanded="${verSin}" aria-label="Mostrar u ocultar">${verSin ? '−' : '+'}</button>
           <b>Sin diferencia (${sin.length})</b>
@@ -763,10 +776,12 @@ const ControlStock = (() => {
           <th class="n">Diferencia</th><th class="n">A costo</th><th>Contó</th><th class="n">Acciones</th></tr></thead><tbody>${filasCon}</tbody></table>
       </section>`;
 
-    ge('cs-info').innerHTML = `${pendientes.length} líneas sin resolver`;
-    ge('cs-body').innerHTML = !pendientes.length
-      ? '<div class="cs-vacio" style="margin-bottom:10px;">No hay conteos pendientes de revisión.</div>'
-      : seccionSin + seccionCon;
+    ge('cs-acciones').innerHTML = '';
+    ge('cs-info').innerHTML = dato('Líneas sin resolver', pendientes.length)
+      + (con.length ? dato('Con diferencia', con.length) + dato('A costo', plata(total)) : '');
+    ge('cs-body').innerHTML = `<div class="cs-revision">${!pendientes.length
+      ? '<div class="cs-card cs-vacio">No hay conteos pendientes de revisión.</div>'
+      : seccionSin + seccionCon}</div>`;
     st.lineas = { okas: okas.map(i => i.id), difs: difs.map(i => i.id) };
     renderInforme();
   }
@@ -790,7 +805,7 @@ const ControlStock = (() => {
         ${id ? '<button class="cs-btn pri" data-rev="pdf">↓ PDF</button><button class="cs-btn" style="margin-left:auto;" data-rev="cerrar-informe">✕ Cerrar</button>' : ''}
       </div>
       ${id ? '<iframe id="cs-informe-vista" title="Vista previa del informe" style="width:100%;height:520px;border:1px solid #ddd;margin-top:10px;background:#fff;"></iframe>' : ''}`;
-    ge('cs-body').appendChild(caja);
+    ge('cs-body').querySelector('.cs-revision').appendChild(caja);
     if (id) ge('cs-informe-vista').srcdoc = documentoInforme(id);
   }
 
@@ -934,6 +949,7 @@ const ControlStock = (() => {
   }
 
   function alEscribir(e) {
+    mostrarPausa();
     if (e.target.matches('input[data-ubic]')) return sumarDesglose();
     const caja = e.target.closest('.cs-bultos');
     if (!caja) return;
@@ -948,6 +964,7 @@ const ControlStock = (() => {
     st.panel = null;
     st.informe = null;
     ge('cs-tabs').querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+    ge('cs-titulo').textContent = `Control de Stock — ${tab === 'contar' ? 'Conteo' : 'Revisión'}`;
     cargarDatos();
     if (tab === 'contar') { renderInfo(); renderContar(); } else renderRevision();
   }
@@ -969,7 +986,7 @@ const ControlStock = (() => {
     if (!window.ADMIN_MODE) tabs.push(['contar', 'Contar']);
     if (st.puedeRevisar) tabs.push(['revision', 'Revisión']);
     if (!tabs.length) { root.innerHTML = '<div class="alert alert-danger">Se cuenta desde el POS del local.</div>'; return; }
-    ge('cs-tabs').innerHTML = tabs.map(([v, t]) => `<button class="cs-tab" data-tab="${v}">${t}</button>`).join('');
+    ge('cs-tabs').innerHTML = tabs.map(([v, t]) => `<button class="cs-hdr" data-tab="${v}">${t}</button>`).join('');
     root.addEventListener('click', alClic);
     root.addEventListener('keydown', alTeclear);
     root.addEventListener('change', alCambiar);

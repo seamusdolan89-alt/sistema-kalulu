@@ -82,6 +82,7 @@ def main():
         js("async () => { await import('/js/modules/control_stock_motor.js?v=3'); }")
 
         # 1
+        assert not page.locator("#cs-pausar").is_visible(), "sin nada contado no hay que pausar"
         escanear("7790000000011")
         assert qty("za").evaluate("e => e === document.activeElement"), "el cursor va a 'contado'"
         assert "activa" in fila("za").get_attribute("class")
@@ -254,7 +255,7 @@ def main():
         page.wait_for_selector("#cs-root", state="detached")
         js("() => { location.hash = '#control_stock'; }")
         page.wait_for_selector("#cs-scan")
-        assert "Stock sistema" not in page.locator("#cs-tabla").inner_text()
+        assert "stock sistema" not in page.locator("#cs-tabla").inner_text().lower()
         escanear("7790000000011")
         qty("za").fill("7")
         qty("za").press("Enter")
@@ -268,14 +269,14 @@ def main():
         js("() => { location.hash = '#control_stock'; }")
         page.wait_for_selector("#cs-modo")
         page.click("#cs-modo")
-        assert "Stock sistema" not in page.locator("#cs-tabla").inner_text()
+        assert "stock sistema" not in page.locator("#cs-tabla").inner_text().lower()
         assert not page.locator('[data-tab="revision"]').is_visible()
         page.fill("#cs-scan", "gaseosa")
         page.wait_for_selector("#cs-dd .sri")
         assert "Stock" not in page.locator("#cs-dd").inner_text()
         page.press("#cs-scan", "Escape")
         page.click("#cs-modo")
-        assert "Stock sistema" in page.locator("#cs-tabla").inner_text()
+        assert "stock sistema" in page.locator("#cs-tabla").inner_text().lower()
         assert page.locator('[data-tab="revision"]').is_visible()
         print("OK 8: conteo a ciegas")
 
@@ -387,7 +388,7 @@ def main():
         assert (packs.input_value(), qty("ze").input_value()) == ("2", "1"), "lo escrito sigue ahi"
         assert "= 13" in fila("ze").inner_text()
         assert page.input_value("#cs-min") == "100", "los filtros tambien"
-        assert "Stock sistema" not in page.locator("#cs-tabla").inner_text(), "sigue en modo empleado"
+        assert "stock sistema" not in page.locator("#cs-tabla").inner_text().lower(), "sigue en modo empleado"
         foto("13-retomado")
         qty("ze").press("Enter")
         boton_modal("Sumar")
