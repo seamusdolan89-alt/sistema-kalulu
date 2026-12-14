@@ -2226,6 +2226,13 @@ const ComprasV2 = (() => {
     return true;
   }
 
+  // Casi siempre se pausa porque entró un cliente: el POS abre la venta nueva directamente.
+  // En Admin-POS no se vende, así que ahí solo se pausa.
+  const textoPausar = () => window.ADMIN_MODE ? '⏸ Pausar · Retomar después' : '⏸ Pausar + nueva venta';
+  function irAVentaNueva() {
+    window.location.hash = window.ADMIN_MODE ? '#pos' : '#pos/nueva-venta';
+  }
+
   function resetToNew() {
     state.editandoCompraId      = null;
     state.editandoRemitoId      = null;
@@ -4675,7 +4682,7 @@ const ComprasV2 = (() => {
             ✓ Guardar Todos los Precios
           </button>
           <button class="cv2-post-btn-pausar" id="cv2-post-btn-pausar">
-            ⏸ Pausar · Retomar después
+            ${textoPausar()}
           </button>
           <button class="cv2-post-btn-finish" id="cv2-post-btn-finish">
             Siguiente · F10
@@ -5076,7 +5083,7 @@ const ComprasV2 = (() => {
     ge('cv2-post-btn-pausar')?.addEventListener('click', () => {
       saveAjustePendiente(buildPendingPayload());
       window.SGA_Utils.showNotification('Ajuste pausado. Podés retomarlo desde Operaciones de Stock (en esta u otra computadora).', 'info');
-      setTimeout(() => { window.location.hash = '#pos'; }, 1200);
+      irAVentaNueva();
     });
 
     // Finish → resumen final antes de ir al POS
@@ -5274,7 +5281,7 @@ const ComprasV2 = (() => {
         </div>
 
         <div class="cv2-rf-footer">
-          <button class="cv2-rf-btn-pausar" id="cv2-rf-btn-pausar">⏸ Pausar · Retomar después</button>
+          <button class="cv2-rf-btn-pausar" id="cv2-rf-btn-pausar">${textoPausar()}</button>
           <button class="cv2-rf-btn-pos" id="cv2-rf-btn-pos">Finalizar · Ir al POS · F10</button>
         </div>
       </div>`;
@@ -5332,7 +5339,7 @@ const ComprasV2 = (() => {
 
     root.querySelector('#cv2-rf-btn-pausar')?.addEventListener('click', () => {
       window.SGA_Utils.showNotification('Ajuste pausado. Podés retomarlo desde Operaciones de Stock.', 'info');
-      setTimeout(() => { window.location.hash = '#pos'; }, 1200);
+      irAVentaNueva();
     });
 
     root.querySelector('#cv2-rf-btn-pos')?.addEventListener('click', () => {
@@ -5958,7 +5965,15 @@ const ComprasV2 = (() => {
       }
       showVolverModal();
     });
-    ge('cv2-btn-pausar')          ?.addEventListener('click', pausar);
+    if (!window.ADMIN_MODE && ge('cv2-btn-pausar')) {
+      ge('cv2-btn-pausar').textContent = textoPausar();
+      const volver = ge('cv2-volver-pausar');
+      volver.querySelector('strong').textContent = 'Pausar + nueva venta';
+      volver.querySelector('.cv2-volver-option-text span').textContent = 'Guarda la compra en Pausadas y abre una venta';
+    }
+    ge('cv2-btn-pausar')          ?.addEventListener('click', () => {
+      if (pausar() && !window.ADMIN_MODE) irAVentaNueva();
+    });
     ge('cv2-btn-confirmar')       ?.addEventListener('click', siguiente);
     ge('cv2-rev-btn-volver')      ?.addEventListener('click', hideReviewOverlay);
     ge('cv2-rev-btn-volver-footer')?.addEventListener('click', hideReviewOverlay);
@@ -5969,7 +5984,7 @@ const ComprasV2 = (() => {
     // ── Volver modal options ──
     ge('cv2-volver-pausar')?.addEventListener('click', () => {
       hideVolverModal();
-      if (pausar()) salirCompras();
+      if (pausar()) irAVentaNueva();
     });
     ge('cv2-volver-descartar')?.addEventListener('click', () => {
       salirCompras();
