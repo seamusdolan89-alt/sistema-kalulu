@@ -578,29 +578,29 @@ const ControlStock = (() => {
       ? '<div class="cs-vacio" style="margin-bottom:10px;">No hay conteos pendientes de revisión.</div>'
       : seccionSin + seccionCon;
     st.lineas = { okas: okas.map(i => i.id), difs: difs.map(i => i.id) };
-    renderInforme(!pendientes.length);
+    renderInforme();
   }
 
-  // Informe de la tanda resuelta, a la vista (el mismo que se imprime), y acceso a las anteriores.
-  function renderInforme(sinPendientes) {
+  // El informe se abre solo al terminar de resolver una tanda (o al elegirlo) y se va con "Cerrar"
+  // o al cambiar de pestaña: no tiene que quedar a la vista mientras se revisa otra cosa.
+  function renderInforme() {
     const tandas = Motor.tandasConInforme(st.suc);
     if (!tandas.length) return;
-    const id = st.informe || (sinPendientes ? tandas[0].id : null);
+    const id = st.informe;
     const caja = document.createElement('div');
     caja.className = 'cs-card';
     caja.id = 'cs-informe';
     caja.style.marginTop = '10px';
     caja.innerHTML = `<div class="cs-panel-fila">
-        <b>Informe de la tanda</b>
+        <b>${id ? 'Informe de la tanda' : 'Informes anteriores'}</b>
         <select id="cs-informe-sel" style="width:auto;">
           <option value="">— elegir —</option>
           ${tandas.map(t => `<option value="${esc(t.id)}" ${t.id === id ? 'selected' : ''}>${fecha(t.fecha_inicio)} · ${t.lineas} productos, ${t.con_dif} con diferencia</option>`).join('')}
         </select>
-        ${id ? '<button class="cs-btn pri" data-rev="pdf">↓ PDF</button>' : ''}
+        ${id ? '<button class="cs-btn pri" data-rev="pdf">↓ PDF</button><button class="cs-btn" style="margin-left:auto;" data-rev="cerrar-informe">✕ Cerrar</button>' : ''}
       </div>
       ${id ? '<iframe id="cs-informe-vista" title="Vista previa del informe" style="width:100%;height:520px;border:1px solid #ddd;margin-top:10px;background:#fff;"></iframe>' : ''}`;
     ge('cs-body').appendChild(caja);
-    st.informe = id;
     if (id) ge('cs-informe-vista').srcdoc = documentoInforme(id);
   }
 
@@ -632,6 +632,7 @@ const ControlStock = (() => {
   }
 
   async function accionRevision(accion, itemId) {
+    if (accion === 'cerrar-informe') { st.informe = null; return renderRevision(); }
     if (accion === 'plegar-sin') {
       st.sinAbierta = !(st.sinAbierta ?? st.lineas.okas.length > 0);
       return renderRevision();
@@ -741,6 +742,7 @@ const ControlStock = (() => {
   function cambiarTab(tab) {
     st.tab = tab;
     st.panel = null;
+    st.informe = null;
     ge('cs-tabs').querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     cargarDatos();
     if (tab === 'contar') { renderInfo(); renderContar(); } else renderRevision();

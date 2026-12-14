@@ -233,6 +233,15 @@ def main():
         assert "ZZ Yerba" in js("() => window.__pdf")
         assert vista.inner_text().lower().count("zz bebidas") == 1, "categoria repetida en el informe"
         foto("8-informe-revision")
+        # se cierra, se puede volver a abrir, y no sigue ahi al volver a la pestaña
+        page.click('[data-rev="cerrar-informe"]')
+        assert page.locator("#cs-informe-vista").count() == 0
+        assert "Informes anteriores" in page.locator("#cs-informe").inner_text()
+        page.select_option("#cs-informe-sel", index=1)
+        assert page.locator("#cs-informe-vista").count() == 1
+        page.click('[data-tab="contar"]')
+        page.click('[data-tab="revision"]')
+        assert page.locator("#cs-informe-vista").count() == 0, "no queda el informe viejo a la vista"
         page.click('[data-tab="contar"]')
         page.select_option("#cs-ultimo", "nunca")
         assert not fila("za").count() and not fila("zd").count()
