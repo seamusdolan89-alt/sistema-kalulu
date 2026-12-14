@@ -46,7 +46,7 @@ def main():
         page.evaluate("""
           () => {
             const now = new Date().toISOString();
-            const hoy = now.slice(0, 10);
+            const hoy = new Date().toLocaleDateString('sv-SE');   // fecha LOCAL: el informe filtra por día argentino
             const mk = (id, subtotal, descRedondeo, descOtro) => {
               const descuento = descRedondeo + descOtro;
               window.SGA_DB.run(

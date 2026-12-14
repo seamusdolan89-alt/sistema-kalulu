@@ -77,6 +77,20 @@ const SGA_GruposSustitutos = (() => {
     return leApuntan ? prodId : null;
   }
 
+  /**
+   * Map producto -> referencia de TODOS los grupos, en una sola consulta (para listas largas).
+   * Mismo criterio que referenciaRealDe: la fila propia manda; a quien le apuntan sin tener fila
+   * es su propia referencia.
+   */
+  function mapaDeReferencias() {
+    const filas = db().query(
+      `SELECT producto_id, referencia_id FROM producto_sustitutos WHERE referencia_id IS NOT NULL`);
+    const mapa = new Map();
+    filas.forEach(f => { if (!mapa.has(f.producto_id)) mapa.set(f.producto_id, f.referencia_id); });
+    filas.forEach(f => { if (!mapa.has(f.referencia_id)) mapa.set(f.referencia_id, f.referencia_id); });
+    return mapa;
+  }
+
   /** Productos que apuntan a prodId como su referencia (sin incluir a prodId mismo). */
   function seguidoresDe(prodId) {
     return db().query(
@@ -685,7 +699,7 @@ const SGA_GruposSustitutos = (() => {
     // Escritura de grupos: SOLO estas funciones (ver la regla al principio del archivo).
     referenciaRealDe, seguidoresDe, marcarPendientesSync, aplicarCambioReferencia, asegurarFilaPropia,
     raizDe, corregirCadena, involucradosDe, definirGrupo,
-    miembrosDe, stockDelGrupo, moverMiembro, agruparConReferencia, diagnosticar,
+    mapaDeReferencias, miembrosDe, stockDelGrupo, moverMiembro, agruparConReferencia, diagnosticar,
     candidatosReferencia, migrarReferencia, quitarDelGrupo,
     pedirNuevaReferencia, confirmarDesactivacion, liberarParaEliminar,
     elegirOpcion, previsualizar, soloCambiosDeReferencia, repararDuplicado, repararReferenciaInexistente, repararAutomatico,

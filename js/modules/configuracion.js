@@ -25,7 +25,45 @@ const ConfiguracionModule = (() => {
     cargarTopeDeuda();
     cargarCajas();
     cargarMedios();
+    iniciarUbicaciones().catch(e => console.warn('ubicaciones:', e.message));
     bindEvents();
+  }
+
+  // ─── Ubicaciones de stock (las usa Control de Stock) ──────────────────────
+
+  async function iniciarUbicaciones() {
+    const Motor = (await import('./control_stock_motor.js?v=1')).default;
+    const sucursalId = window.SGA_Auth.getCurrentUser().sucursal_id || '1';
+    const guardar = (datos) => {
+      try { Motor.guardarUbicacion({ sucursalId, ...datos }); window.SGA_Sync?.pushPending?.(); }
+      catch (e) { alert(e.message); }
+      pintar();
+    };
+    function pintar() {
+      const cont = ge('cfg-ubic-list');
+      if (!cont) return;
+      const lista = Motor.ubicaciones(sucursalId, { incluirInactivas: true });
+      cont.innerHTML = lista.length ? lista.map(u => `
+        <div data-id="${esc(u.id)}" style="display:flex;gap:10px;align-items:center;padding:5px 0;">
+          <span style="flex:1;${u.activo ? '' : 'color:#999;text-decoration:line-through;'}">${esc(u.nombre)}</span>
+          <button class="btn btn-outline btn-sm" data-ubic="renombrar">Renombrar</button>
+          <button class="btn btn-outline btn-sm" data-ubic="activar">${u.activo ? 'Desactivar' : 'Activar'}</button>
+        </div>`).join('') : '<div style="font-size:13px;color:#999;">Todavía no hay ubicaciones.</div>';
+      cont.querySelectorAll('[data-ubic]').forEach(b => b.addEventListener('click', () => {
+        const u = lista.find(x => x.id === b.closest('[data-id]').dataset.id);
+        const datos = { id: u.id, nombre: u.nombre, orden: u.orden, activo: u.activo };
+        if (b.dataset.ubic === 'activar') return guardar({ ...datos, activo: u.activo ? 0 : 1 });
+        const nombre = prompt('Nombre de la ubicación:', u.nombre);
+        if (nombre && nombre.trim()) guardar({ ...datos, nombre });
+      }));
+    }
+    ge('cfg-btn-nueva-ubic')?.addEventListener('click', () => {
+      const nombre = ge('cfg-ubic-nombre').value.trim();
+      if (!nombre) return;
+      ge('cfg-ubic-nombre').value = '';
+      guardar({ nombre, orden: Motor.ubicaciones(sucursalId, { incluirInactivas: true }).length + 1 });
+    });
+    pintar();
   }
 
   // ─── Tope de deuda ───────────────────────────────────────────────────────

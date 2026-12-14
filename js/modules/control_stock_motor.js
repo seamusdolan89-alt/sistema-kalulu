@@ -273,7 +273,26 @@ const SGA_ControlStock = (() => {
     ).map(r => [r.producto_id, r.fecha]));
   }
 
+  /** Todas las líneas sin resolver de la sucursal, de cualquier tanda. */
+  function pendientes(sucursalId) {
+    return db().query(
+      `SELECT * FROM control_stock_items WHERE sucursal_id = ? AND estado = 'pendiente' ORDER BY fecha_conteo`,
+      [sucursalId]);
+  }
+
+  /** Ids de productos que están en alguna compra pausada (mercadería quizá en góndola sin cargar). */
+  function enComprasPausadas(sucursalId) {
+    const ids = new Set();
+    db().query('SELECT snapshot FROM compras_pausadas WHERE sucursal_id = ?', [sucursalId]).forEach(f => {
+      try {
+        (JSON.parse(f.snapshot).items || []).forEach(i => { if (i.productoId) ids.add(i.productoId); });
+      } catch (e) { console.warn('compra pausada ilegible:', e.message); }
+    });
+    return ids;
+  }
+
   return {
+    pendientes, enComprasPausadas,
     ubicaciones, guardarUbicacion,
     abrirTanda, tandaAbierta, tanda, terminarTanda, itemsDeTanda, item,
     stockActual, ventasRecientes, conteoPendiente, registrarConteo,
