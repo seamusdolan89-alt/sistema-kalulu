@@ -124,6 +124,10 @@
     // precios_historial: el receptor es INSERT OR IGNORE, asi que POS y Admin-POS se pasan sus
     // eventos sin pisarse. Lo escribe auth.js (login/logout) via SGA_DB.registrarAcceso.
     { table: 'accesos_usuarios',  collection: 'accesos_usuarios',  pk: 'id',   denormalize: null },
+    // Control de stock por tandas: se cuenta en el POS y se revisa en el POS o en Admin-POS.
+    { table: 'ubicaciones_stock',    collection: 'ubicaciones_stock',    pk: 'id', denormalize: null },
+    { table: 'control_stock_tandas', collection: 'control_stock_tandas', pk: 'id', denormalize: null },
+    { table: 'control_stock_items',  collection: 'control_stock_items',  pk: 'id', denormalize: null },
     { table: 'categorias',        collection: 'categorias',        pk: 'id',   denormalize: null },
     // Las marcas de borrado viajan como cualquier otra tabla; del otro lado
     // applyEliminacion las convierte en el DELETE correspondiente.
@@ -179,6 +183,7 @@
     'sugerencias',                // buzón de consultas/sugerencias — no es una de las 5 áreas mobile (BACKLOG.md)
     'precios_historial',          // pestaña "Historial de precios" del Editor de Producto — desktop-only
     'accesos_usuarios',           // registro de inicios/cierres de sesión — no lo lee ninguna de las 5 áreas mobile
+    'ubicaciones_stock', 'control_stock_tandas', 'control_stock_items', // control de stock — solo POS y escritorio
   ];
 
   // window.innerWidth es estable durante la sesión (un celular no cambia de
@@ -223,6 +228,9 @@
     { collection: 'stock_movimientos', applyFn: applyStockMovimiento },
     { collection: 'precios_historial', applyFn: applyPrecioHistorial },
     { collection: 'accesos_usuarios',  applyFn: applyAcceso },
+    { collection: 'ubicaciones_stock',    applyFn: applyUbicacionStock },
+    { collection: 'control_stock_tandas', applyFn: applyControlTanda },
+    { collection: 'control_stock_items',  applyFn: applyControlItem },
     // Caja: el admin tambien escribe estas filas (pagar a un proveedor en efectivo
     // contra la caja abierta del local -> egresos_caja; cobrar la deuda de un
     // cliente -> ingresos_caja; una venta; un consumo interno). La caja esperada
@@ -278,6 +286,9 @@
     { name: 'stock_movimientos', applyFn: applyStockMovimiento },
     { name: 'precios_historial', applyFn: applyPrecioHistorial },
     { name: 'accesos_usuarios',  applyFn: applyAcceso },
+    { name: 'ubicaciones_stock',    applyFn: applyUbicacionStock },
+    { name: 'control_stock_tandas', applyFn: applyControlTanda },
+    { name: 'control_stock_items',  applyFn: applyControlItem },
     { name: 'promociones',       applyFn: applyPromocion },
     { name: 'consumo_interno',   applyFn: applyConsumoInternoFull },
     { name: 'pedidos_abiertos',  applyFn: applyPedidoAbierto },
@@ -1170,6 +1181,50 @@
        data.texto || '', data.adjuntos || null, data.estado || 'pendiente', data.decision || null,
        data.respuesta || null, data.respondida_por || null, data.respondida_en || null,
        data.fecha || now, data.updated_at || now]
+    );
+  }
+
+  // ── Control de stock por tandas ──────────────────────────────────────────────
+  function applyUbicacionStock(data) {
+    if (tienePendienteLocal('ubicaciones_stock', 'id = ?', [data.id])) return;
+    window.SGA_DB.run(`
+      INSERT OR REPLACE INTO ubicaciones_stock
+        (id, sucursal_id, nombre, orden, activo, sync_status, updated_at)
+      VALUES (?,?,?,?,?,'synced',?)`,
+      [data.id, data.sucursal_id || null, data.nombre || '', data.orden || 0,
+       bool01(data.activo), data.updated_at || new Date().toISOString()]
+    );
+  }
+
+  function applyControlTanda(data) {
+    if (tienePendienteLocal('control_stock_tandas', 'id = ?', [data.id])) return;
+    window.SGA_DB.run(`
+      INSERT OR REPLACE INTO control_stock_tandas
+        (id, sucursal_id, usuario_id, fecha_inicio, fecha_cierre, estado, nota, sync_status, updated_at)
+      VALUES (?,?,?,?,?,?,?,'synced',?)`,
+      [data.id, data.sucursal_id || null, data.usuario_id || null,
+       data.fecha_inicio || new Date().toISOString(), data.fecha_cierre || null,
+       data.estado || 'abierta', data.nota || null, data.updated_at || new Date().toISOString()]
+    );
+  }
+
+  function applyControlItem(data) {
+    if (tienePendienteLocal('control_stock_items', 'id = ?', [data.id])) return;
+    // 'aprobado' ya movió stock: una copia vieja (pendiente o descartada) no puede pisarlo.
+    const local = window.SGA_DB.query('SELECT estado FROM control_stock_items WHERE id = ?', [data.id])[0];
+    if (local && local.estado === 'aprobado' && data.estado !== 'aprobado') return;
+    window.SGA_DB.run(`
+      INSERT OR REPLACE INTO control_stock_items
+        (id, tanda_id, producto_id, sucursal_id, stock_sistema, stock_contado, delta, contado_original,
+         desglose, costo_unitario, precio_venta, usuario_id, fecha_conteo, estado, resuelto_por,
+         fecha_resolucion, sync_status, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'synced',?)`,
+      [data.id, data.tanda_id || null, data.producto_id || null, data.sucursal_id || null,
+       data.stock_sistema ?? null, data.stock_contado ?? null, data.delta ?? null,
+       data.contado_original ?? null, data.desglose ?? null, data.costo_unitario ?? null,
+       data.precio_venta ?? null, data.usuario_id || null, data.fecha_conteo || null,
+       data.estado || 'pendiente', data.resuelto_por || null, data.fecha_resolucion || null,
+       data.updated_at || new Date().toISOString()]
     );
   }
 
@@ -2123,6 +2178,9 @@
       { name: 'precios_historial', applyFn: applyPrecioHistorial,  label: 'Historial de precios' },
       // Crece con el tiempo de uso (una fila por login/logout) -> lote de fondo.
       { name: 'accesos_usuarios',  applyFn: applyAcceso,           label: 'Accesos de usuarios' },
+      { name: 'ubicaciones_stock',    applyFn: applyUbicacionStock, label: 'Ubicaciones de stock' },
+      { name: 'control_stock_tandas', applyFn: applyControlTanda,   label: 'Tandas de control' },
+      { name: 'control_stock_items',  applyFn: applyControlItem,    label: 'Conteos de stock' },
       { name: 'gastos_pagos',      applyFn: applyGastoPago,        label: 'Pagos de gastos' },
       { name: 'system_config',     applyFn: applySystemConfig,     label: 'Configuración' },
       { name: 'flujo_forecast',    applyFn: applyFlujoForecast,    label: 'Flujo — proyección' },

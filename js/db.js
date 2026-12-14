@@ -1331,6 +1331,62 @@
       database.run(`CREATE INDEX IF NOT EXISTS idx_accesos_fecha ON accesos_usuarios(fecha)`);
     } catch(e) { console.warn('accesos_usuarios:', e.message); }
 
+    // ── Control de stock por tandas (13/12/2026) ───────────────────────────────
+    // Toda lectura/escritura pasa por js/modules/control_stock_motor.js. Se guarda lo contado y
+    // la DIFERENCIA contra el stock de ese momento (delta), nunca un stock a imponer: las ventas
+    // posteriores al conteo se conservan solas. Ninguna fila se borra (una línea reemplazada queda
+    // 'descartado'). Sin CHECK a propósito: run() traga los errores y fallaría en silencio.
+    try {
+      database.run(`
+        CREATE TABLE IF NOT EXISTS ubicaciones_stock (
+          id TEXT PRIMARY KEY,
+          sucursal_id TEXT,
+          nombre TEXT NOT NULL,
+          orden INTEGER DEFAULT 0,
+          activo INTEGER DEFAULT 1,
+          sync_status TEXT DEFAULT 'pending',
+          updated_at TEXT
+        )
+      `);
+      database.run(`
+        CREATE TABLE IF NOT EXISTS control_stock_tandas (
+          id TEXT PRIMARY KEY,
+          sucursal_id TEXT,
+          usuario_id TEXT,
+          fecha_inicio TEXT NOT NULL,
+          fecha_cierre TEXT,
+          estado TEXT DEFAULT 'abierta',
+          nota TEXT,
+          sync_status TEXT DEFAULT 'pending',
+          updated_at TEXT
+        )
+      `);
+      database.run(`
+        CREATE TABLE IF NOT EXISTS control_stock_items (
+          id TEXT PRIMARY KEY,
+          tanda_id TEXT,
+          producto_id TEXT,
+          sucursal_id TEXT,
+          stock_sistema REAL,
+          stock_contado REAL,
+          delta REAL,
+          contado_original REAL,
+          desglose TEXT,
+          costo_unitario REAL,
+          precio_venta REAL,
+          usuario_id TEXT,
+          fecha_conteo TEXT,
+          estado TEXT DEFAULT 'pendiente',
+          resuelto_por TEXT,
+          fecha_resolucion TEXT,
+          sync_status TEXT DEFAULT 'pending',
+          updated_at TEXT
+        )
+      `);
+      database.run(`CREATE INDEX IF NOT EXISTS idx_control_items_producto ON control_stock_items(producto_id, estado)`);
+      database.run(`CREATE INDEX IF NOT EXISTS idx_control_items_tanda ON control_stock_items(tanda_id)`);
+    } catch(e) { console.warn('control_stock:', e.message); }
+
     // ── venta_promociones — historial de uso de cada promoción ────────────────
     try {
       database.run(`
@@ -2163,6 +2219,8 @@
    * @param {string=} o.refId           id de ese documento
    * @param {string=} o.motivo
    * @param {string=} o.usuarioId       por defecto, el usuario logueado
+   * @param {string=} o.id              id fijo del movimiento, para que dos compus que aplican la MISMA
+   *                                    operacion no la sumen dos veces (el receptor es INSERT OR IGNORE)
    * @param {boolean} o.crearSiNoExiste por defecto true. En false, si el producto no tiene fila de stock no
    *                                    se hace nada (asi funcionaban la venta, la anulacion y la devolucion).
    * @returns {string|null} id del movimiento, o null si no hubo cambio.
@@ -2191,7 +2249,7 @@
     const loteMio = !batchMode;
     if (loteMio) beginBatch();
     try {
-      const id = nuevoUuid();
+      const id = o.id || nuevoUuid();
       database.run(
         `INSERT INTO stock_movimientos
            (id, producto_id, sucursal_id, delta, tipo, ref_tipo, ref_id, motivo, usuario_id, fecha,
