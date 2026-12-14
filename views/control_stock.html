@@ -1,9 +1,14 @@
 <!-- views/control_stock.html — Control de stock por tandas -->
 <style>
-/* Misma línea que Compras: encabezado oscuro con las acciones, franja de resumen, buscador a todo
-   el ancho y tabla con títulos grises. */
-#cs-root { margin:calc(-1 * var(--spacing-xl)); font-size:13px; }
-#cs-root .cs-cabecera { box-shadow:0 2px 8px rgba(0,0,0,.25); }
+/* A pantalla completa y en la misma línea que Compras: encabezado oscuro con las acciones, franja
+   de resumen, buscador a todo el ancho y tabla con títulos grises. Solo se desplaza la lista. */
+#cs-root { position:fixed; inset:0; z-index:50; display:flex; flex-direction:column; overflow:hidden; background:#f0f2f5; font-size:13px; }
+#cs-root .cs-cabecera { flex-shrink:0; position:relative; z-index:10; box-shadow:0 2px 8px rgba(0,0,0,.25); }
+#cs-root #cs-body { flex:1; min-height:0; display:flex; flex-direction:column; }
+#cs-root #cs-tabla { flex:1; min-height:0; overflow:auto; }
+#cs-root #cs-tabla th { position:sticky; top:0; z-index:5; }
+/* En el celular queda lugar para la barra de abajo de Admin-POS. */
+@media (max-width:768px) { body.admin-pos #cs-root { bottom:calc(70px + env(safe-area-inset-bottom, 0px)); } }
 #cs-root .cs-header { background:linear-gradient(135deg, #1a2e4a 0%, #1e3a5f 100%); color:#fff; padding:10px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 #cs-root .cs-titulo { margin:0; color:#fff; font-size:15px; font-weight:800; letter-spacing:.03em; text-transform:uppercase; }
 #cs-root .cs-breadcrumb { display:flex; align-items:center; gap:6px; margin-top:2px; font-size:11px; color:rgba(255,255,255,.65); }
@@ -35,7 +40,7 @@
 #cs-root .cs-multi > summary { list-style:none; cursor:pointer; border:1px solid #d0d7de; border-radius:6px; padding:5px 10px; background:#fff; }
 #cs-root .cs-multi > div { position:absolute; z-index:25; top:100%; left:0; min-width:220px; max-height:260px; overflow:auto; background:#fff; border:1px solid #ccc; border-radius:6px; padding:8px; box-shadow:0 8px 20px rgba(0,0,0,.12); }
 #cs-root .cs-multi label { display:flex; gap:6px; align-items:center; padding:2px 0; white-space:nowrap; }
-#cs-root table { width:100%; border-collapse:collapse; background:#fff; font-size:13px; }
+#cs-root table { width:100%; border-collapse:collapse; background:#fff; font-size:13px; overflow:visible; border-radius:0; box-shadow:none; }
 #cs-root th { text-align:left; padding:8px 12px; border-bottom:2px solid #e0e6ee; background:#f8f9fb; font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:#607080; }
 #cs-root td { padding:7px 12px; border-bottom:1px solid #eef0f3; color:#2a3a4a; vertical-align:middle; }
 #cs-root th.n, #cs-root td.n { text-align:right; white-space:nowrap; }
@@ -63,7 +68,7 @@
 #cs-root .cs-ubic { display:flex; gap:6px; align-items:center; }
 #cs-root .cs-ubic input { width:70px; flex:0 0 auto; padding:4px 6px; text-align:right; }
 #cs-root .cs-vacio { padding:24px; text-align:center; color:#8090a0; background:#fff; }
-#cs-root .cs-revision { padding:16px 20px; }
+#cs-root .cs-revision { flex:1; min-height:0; overflow:auto; padding:16px 20px; }
 #cs-root .cs-card { background:#fff; border-radius:10px; box-shadow:0 1px 6px rgba(0,0,0,.08); padding:12px 14px; }
 #cs-modal { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:2000; }
 #cs-modal .cs-caja { background:#fff; border-radius:10px; padding:20px 24px; max-width:420px; width:90%; }
@@ -78,6 +83,7 @@
         <div class="cs-breadcrumb"><span>📦 Gestión de Stock</span><span class="cs-modulo">Módulo Inventario</span></div>
       </div>
       <div class="cs-header-right">
+        <button class="cs-hdr" id="cs-volver">← Volver</button>
         <div class="cs-tabs" id="cs-tabs"></div>
         <div id="cs-acciones"></div>
       </div>
