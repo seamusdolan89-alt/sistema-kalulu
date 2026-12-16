@@ -16,6 +16,8 @@
  * Expone window.SGA_PagoProveedorWizard.
  */
 
+import OrdenPago from './orden_pago_doc.js?v=2';
+
 const SGA_PagoProveedorWizard = (() => {
 
   const ge     = id => document.getElementById(id);
@@ -645,10 +647,12 @@ const SGA_PagoProveedorWizard = (() => {
               ? `<div style="font-size:13px">Quedó crédito a favor: <strong>${fmt$(result.credito_sobrante)}</strong></div>` : ''}
             <div id="mp-envio" style="font-size:13px;color:var(--color-text-secondary)">Enviando a la otra computadora…</div>
           </div>
-          <div class="ccprov-modal-ftr" style="justify-content:center">
+          <div class="ccprov-modal-ftr" style="justify-content:center;gap:10px">
+            <button class="ccprov-btn-secondary" id="mp-ver-orden">Ver orden de pago</button>
             <button class="ccprov-btn-primary" id="mp-aceptar">Aceptar</button>
           </div>
         </div>`;
+      ge('mp-ver-orden').addEventListener('click', () => OrdenPago.abrir(result.id));
       ge('mp-aceptar').addEventListener('click', close);
       ge('mp-aceptar').focus();
 

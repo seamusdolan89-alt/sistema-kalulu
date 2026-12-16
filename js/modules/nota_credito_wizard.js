@@ -27,7 +27,7 @@
  * Expone window.SGA_NotaCreditoWizard.
  */
 
-import PagoWizard from './pago_proveedor_wizard.js';
+import PagoWizard from './pago_proveedor_wizard.js?v=2';
 import './buscador_productos.js?v=4';
 
 const SGA_NotaCreditoWizard = (() => {
