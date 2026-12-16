@@ -989,6 +989,8 @@
       // etiquetas: auditoría de impresión y cambio de precio
       "ALTER TABLE productos ADD COLUMN ultima_impresion_etiqueta TEXT",
       "ALTER TABLE productos ADD COLUMN ultima_modificacion_precio TEXT",
+      // Última vez que el dueño dio el OK al precio de venta (aunque no lo haya cambiado).
+      "ALTER TABLE productos ADD COLUMN precio_revisado_en TEXT",
       // Promociones — campos para combos y flexibles
       "ALTER TABLE promociones ADD COLUMN precio_combo REAL DEFAULT 0",
       "ALTER TABLE promociones ADD COLUMN stock_maximo INTEGER DEFAULT 0",
