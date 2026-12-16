@@ -5,7 +5,8 @@
  * Exports default { init } for SPA router (full UI).
  */
 
-import PagoWizard from './pago_proveedor_wizard.js';
+import PagoWizard from './pago_proveedor_wizard.js?v=2';
+import OrdenPago from './orden_pago_doc.js?v=2';
 import NotaCreditoWizard from './nota_credito_wizard.js';
 
 // ── DATA LAYER ───────────────────────────────────────────────────────────────
@@ -1218,6 +1219,80 @@ const SGA_PagosProveedores = (() => {
   // Misma consulta que getDetalleCompra() de operaciones_stock.js (privada
   // ahí, no exportada) — se duplica acá en vez de importarla porque esa
   // función además arma un panel propio ligado al DOM de esa pantalla.
+  /**
+   * Todo lo que lleva la "Orden de pago" de un pago: quién paga, a quién, cómo, y qué comprobantes
+   * cancela (con cuánto les queda DESPUÉS de este pago, no el saldo de hoy: si el documento se vuelve a
+   * abrir más adelante tiene que decir lo mismo que el día que se pagó).
+   */
+  function getOrdenDePago(pagoId) {
+    const pago = db().query(
+      `SELECT p.*, pr.razon_social AS prov_nombre, pr.cuit AS prov_cuit
+       FROM pagos_proveedores p LEFT JOIN proveedores pr ON pr.id = p.proveedor_id WHERE p.id = ?`, [pagoId]
+    )[0];
+    if (!pago) return { success: false, error: 'Pago no encontrado' };
+    if (pago.tipo === 'nota_credito') return { success: false, error: 'Una nota de crédito no tiene orden de pago' };
+
+    const suc = (pago.sucursal_id && db().query(`SELECT nombre, direccion FROM sucursales WHERE id = ?`, [pago.sucursal_id])[0])
+      || db().query(`SELECT nombre, direccion FROM sucursales ORDER BY activa DESC LIMIT 1`)[0] || {};
+    const metodos = db().query(
+      `SELECT metodo, monto, referencia FROM pagos_proveedores_metodos WHERE pago_id = ? ORDER BY rowid`, [pagoId]
+    ).map(m => ({ metodo: m.metodo, monto: parseFloat(m.monto) || 0, referencia: m.referencia || '' }));
+    const total = metodos.reduce((s, m) => s + m.monto, 0);
+
+    // Lo que ya estaba aplicado al comprobante cuando se hizo ESTE pago (pagos anteriores, este incluido).
+    const hastaEstePago = (campo, id) => parseFloat(db().query(
+      `SELECT COALESCE(SUM(ip.monto_imputado), 0) AS t FROM imputaciones_pagos ip
+       JOIN pagos_proveedores p2 ON p2.id = ip.pago_id
+       WHERE ip.${campo} = ?
+         AND (p2.fecha < ? OR (p2.fecha = ? AND COALESCE(p2.updated_at, '') <= ?))`,
+      [id, pago.fecha, pago.fecha, pago.updated_at || ''])[0]?.t) || 0;
+
+    const porDoc = new Map();
+    db().query(
+      `SELECT compra_id, gasto_id, monto_imputado FROM imputaciones_pagos WHERE pago_id = ? ORDER BY fecha ASC, rowid ASC`,
+      [pagoId]
+    ).forEach(i => {
+      const esGasto = !!i.gasto_id && !i.compra_id;
+      const clave = (esGasto ? 'g:' : 'c:') + (esGasto ? i.gasto_id : i.compra_id);
+      const previo = porDoc.get(clave);
+      if (previo) previo.aplicado += parseFloat(i.monto_imputado) || 0;
+      else porDoc.set(clave, { esGasto, id: esGasto ? i.gasto_id : i.compra_id, aplicado: parseFloat(i.monto_imputado) || 0 });
+    });
+
+    const comprobantes = [];
+    for (const doc of porDoc.values()) {
+      if (doc.esGasto) {
+        const g = db().query(`SELECT fecha, comprobante, descripcion, monto, tipo, condicion_nd FROM gastos WHERE id = ?`, [doc.id])[0];
+        if (!g) continue;
+        const monto = parseFloat(g.monto) || 0;
+        comprobantes.push({
+          fecha: g.fecha, tipo: g.tipo === 'nota_debito' ? 'Nota de débito' : 'Gasto',
+          referencia: g.tipo === 'nota_debito' ? _refND(g) : (g.comprobante || g.descripcion || 'Gasto'),
+          total: monto, aplicado: doc.aplicado, saldoDespues: Math.max(0, monto - hastaEstePago('gasto_id', doc.id)),
+        });
+      } else {
+        const c = db().query(`SELECT fecha, factura_pv, numero_factura, total FROM compras WHERE id = ?`, [doc.id])[0];
+        if (!c) continue;
+        const monto = parseFloat(c.total) || 0;
+        comprobantes.push({
+          fecha: c.fecha, tipo: 'Compra',
+          referencia: [c.factura_pv, c.numero_factura].filter(Boolean).join('-') || '(sin número)',
+          total: monto, aplicado: doc.aplicado, saldoDespues: Math.max(0, monto - hastaEstePago('compra_id', doc.id)),
+        });
+      }
+    }
+    comprobantes.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    const aplicado = comprobantes.reduce((s, c) => s + c.aplicado, 0);
+
+    return {
+      success: true,
+      pago: { id: pago.id, fecha: pago.fecha, observaciones: pago.observaciones || '' },
+      proveedor: { razon_social: pago.prov_nombre || '(proveedor eliminado)', cuit: pago.prov_cuit || '' },
+      emisor: { nombre: suc.nombre || 'Sistema Kalulu', direccion: suc.direccion || '' },
+      metodos, total, comprobantes, aplicado, sobrante: Math.max(0, total - aplicado),
+    };
+  }
+
   function getDetalleCompra(compraId) {
     const compra = db().query(`
       SELECT c.*, p.razon_social AS proveedor_nombre, u.nombre AS usuario_nombre,
@@ -1259,6 +1334,7 @@ const SGA_PagosProveedores = (() => {
     getSesionActiva,
     getResumenAnulacionPago,
     anularPago,
+    getOrdenDePago,
     getDetalleCompra,
   };
 })();
@@ -1556,6 +1632,9 @@ const CuentaCorrienteProveedores = (() => {
     ? `<button class="ledger-btn-anular" data-anular-pago="${esc(pagoId)}" title="Anular este pago">Anular</button>`
     : '';
   // Una NC provisoria (la que genera "Producto no entregado") se completa con la NC real del proveedor.
+  // Orden de pago: el resumen del pago para mandarle al proveedor. Lo ve cualquiera, en cualquier superficie.
+  const btnVerPago = (pagoId) =>
+    `<button class="ledger-btn-ver" data-ver-pago="${esc(pagoId)}" title="Ver la orden de pago (para imprimir o mandar al proveedor)">Ver</button>`;
   const btnCompletar = (pagoId, provisoria) => provisoria && puedeAnularPagos()
     ? `<button class="ledger-btn-completar" data-completar-nc="${esc(pagoId)}" title="Cargar el N° y el importe de la NC real del proveedor">Completar NC</button>`
     : '';
@@ -1589,6 +1668,7 @@ const CuentaCorrienteProveedores = (() => {
                 ${e.tipo === 'compra' ? `<button class="ledger-btn-ver" data-ver-compra="${esc(e.id)}" title="Ver el detalle de esta compra">Ver</button>` : ''}
                 ${e.tipo === 'nc' ? btnCompletar(e.id, e.provisoria) : ''}
                 ${e.es_nd ? btnsND(e.id) : ''}
+                ${e.tipo === 'pago' ? btnVerPago(e.id) : ''}
                 ${e.tipo === 'pago' || e.tipo === 'nc' ? btnAnular(e.id) : ''}
               </td>
               <td class="right">${e.debe > 0 ? `<span class="ledger-debe">${fmt$(e.debe)}</span>` : '—'}</td>
@@ -1653,7 +1733,7 @@ const CuentaCorrienteProveedores = (() => {
                 <tr class="ledger-row-imp">
                   <td>${fmtFecha(i.fecha)}</td>
                   <td><span class="ledger-type-badge ${i.es_nc ? 'ledger-type-nc' : 'ledger-type-pago'}">${i.es_nc ? 'NC' : 'Pago'}</span></td>
-                  <td><span class="ledger-imp-ref">${esc(i.desc)}</span> ${btnCompletar(i.pago_id, i.provisoria)}${btnAnular(i.pago_id)}</td>
+                  <td><span class="ledger-imp-ref">${esc(i.desc)}</span> ${i.es_nc ? '' : btnVerPago(i.pago_id)}${btnCompletar(i.pago_id, i.provisoria)}${btnAnular(i.pago_id)}</td>
                   <td class="right">—</td>
                   <td class="right"><span class="ledger-haber">${fmt$(i.monto)}</span></td>
                   <td class="right">—</td>
@@ -1692,7 +1772,7 @@ const CuentaCorrienteProveedores = (() => {
                     <div style="display:flex;gap:6px;justify-content:flex-end;align-items:center">
                       <button class="ledger-btn-imputar" data-imputar-pago="${esc(p.id)}"
                               data-credito="${p.credito_disponible}">Imputar…</button>
-                      ${btnCompletar(p.id, p.provisoria)}${btnAnular(p.id)}
+                      ${p.es_nc ? '' : btnVerPago(p.id)}${btnCompletar(p.id, p.provisoria)}${btnAnular(p.id)}
                     </div>
                   </td>
                 </tr>`).join('')}
@@ -2201,6 +2281,9 @@ const CuentaCorrienteProveedores = (() => {
     }
     wrap.querySelectorAll('[data-ver-compra]').forEach(btn => {
       btn.addEventListener('click', () => openModalDetalleCompra(btn.dataset.verCompra));
+    });
+    wrap.querySelectorAll('[data-ver-pago]').forEach(btn => {
+      btn.addEventListener('click', () => OrdenPago.abrir(btn.dataset.verPago));
     });
     wrap.querySelectorAll('[data-ver-nd]').forEach(btn => {
       btn.addEventListener('click', () => openModalDetalleND(btn.dataset.verNd, proveedorId, state.proveedorNombre));

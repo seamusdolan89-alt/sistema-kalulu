@@ -1,4 +1,4 @@
-import PagoWizard from './pago_proveedor_wizard.js';
+import PagoWizard from './pago_proveedor_wizard.js?v=2';
 // El wizard usa la capa de datos SGA_PagosProveedores, que la define este
 // modulo al evaluarse. Sin este import, entrar directo a Caja sin haber
 // pasado por Cuenta Corriente dejaba el global sin definir y el boton
