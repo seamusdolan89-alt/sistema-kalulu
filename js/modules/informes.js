@@ -8,6 +8,7 @@ import Buscador from './buscador_productos.js?v=4';
 // Import estatico (no window.SGA_Familia), igual que compras_v2.js/editor-producto.js/
 // operaciones_stock.js: el wizard de familia se abre tambien desde "Precios y Etiquetas".
 import Familia from './familia.js';
+import RevisionPrecios from './revision_precios_import.js?v=1';
 // Unica via de impresion de etiquetas (marca "ultima impresion"): la usa "Bajas de Precio".
 import Etiquetas from './etiquetas.js';
 import CodigosProveedor from './codigos_proveedor.js';
@@ -629,6 +630,8 @@ const Informes = (() => {
         lci.costo_unitario AS compra_costo,
         p.precio_venta,
         p.ultima_modificacion_precio,
+        p.precio_revisado_en,
+        MAX(COALESCE(p.ultima_modificacion_precio, ''), COALESCE(p.precio_revisado_en, '')) AS precio_confirmado,
         p.ultima_impresion_etiqueta,
         -- Misma condición que "Etiquetas sugeridas" (etiquetas.js): el precio
         -- cambió después de la última impresión, o nunca se imprimió. El
@@ -2259,6 +2262,7 @@ const Informes = (() => {
           <button id="inf-btn-excel" class="btn btn-sm inf-btn-excel">↓ Excel</button>
           <button id="inf-btn-excel-todos" class="btn btn-sm" title="Descarga todos los productos activos, sin los filtros de arriba">↓ Excel (todos)</button>
           <button id="inf-btn-csv"   class="btn btn-sm">↓ CSV</button>
+          ${editable ? '<button id="inf-btn-revision-excel" class="btn btn-sm" title="Subir el Excel con la columna Nuevo precio completa (número = cambia el precio, ok = precio revisado)">↑ Revisión por Excel</button>' : ''}
         </div>
       </div>
       <div class="inf-kpi-row">
@@ -2281,7 +2285,7 @@ const Informes = (() => {
               <th>Última compra</th><th>¿Costo cambió?</th><th>¿Precio tocado desde la compra?</th>
               <th class="num">Precio actual</th>
               ${editable ? '<th class="num">Nuevo precio</th>' : ''}
-              <th>Última modif. precio</th><th class="num">Días sin modificar</th>
+              <th>Última modif. precio</th><th title="La fecha más nueva entre el último cambio de precio y la última vez que le diste el OK">Precio confirmado</th>${editable ? '<th></th>' : ''}<th class="num">Días sin modificar</th>
               <th>Última impresión etiqueta</th><th>¿Etiqueta al día?</th>
             </tr></thead>
             <tbody>
@@ -2314,6 +2318,8 @@ const Informes = (() => {
                       <div class="inf-pe-prev" style="font-size:11px;color:#8090a0;min-height:14px"></div>
                     </td>` : ''}
                     <td>${r.ultima_modificacion_precio ? fmtFechaCorta(r.ultima_modificacion_precio.slice(0,10)) : '<span class="text-danger">Nunca</span>'}</td>
+                    <td>${r.precio_confirmado ? fmtFechaCorta(r.precio_confirmado.slice(0,10)) : '<span class="text-danger">Nunca</span>'}</td>
+                    ${editable ? `<td><button class="btn btn-sm inf-pe-ok" data-id="${esc(r.id)}" title="El precio está bien: marcar como revisado hoy">OK</button></td>` : ''}
                     <td class="num">${diasPrecioStr}</td>
                     <td>${r.ultima_impresion_etiqueta ? fmtFechaCorta(r.ultima_impresion_etiqueta.slice(0,10)) : '<span class="text-warning">Nunca</span>'}</td>
                     <td>${r.pendiente_imprimir ? '<span class="text-danger bold">Desactualizada</span>' : '<span class="text-success">Al día</span>'}</td>
@@ -2723,6 +2729,13 @@ const Informes = (() => {
     // "Precios y Etiquetas": catálogo completo, ignorando los filtros de pantalla.
     ge('inf-btn-excel-todos')?.addEventListener('click', () => exportExcel(queryPreciosEtiquetas(true), true));
     attachPreciosListeners();
+    ge('inf-btn-revision-excel')?.addEventListener('click', () => RevisionPrecios.abrir({ alTerminar: () => ge('inf-btn-generar')?.click() }));
+    document.querySelectorAll('.inf-pe-ok').forEach(btn => btn.addEventListener('click', () => {
+      const ts = RevisionPrecios.marcarOk(btn.dataset.id);
+      const row = (state.data || []).find(r => r.id === btn.dataset.id);
+      if (row) { row.precio_revisado_en = ts; row.precio_confirmado = ts; }
+      rerenderPreciosEtiquetas();
+    }));
     ge('inf-chk-sin-grupo')?.addEventListener('change', e => {
       state.sustMostrarSinGrupo = e.target.checked;
       rerenderVistaSustitutos();
@@ -3228,7 +3241,7 @@ const Informes = (() => {
                        ...(verCostos ? ['Costo actual','Margen %'] : []),
                        'Última compra','¿Costo cambió en esa compra?','¿Precio tocado desde esa compra?',
                        'Precio actual','Nuevo precio',
-                       'Última modificación de precio','Días sin modificar',
+                       'Última modificación de precio','Precio confirmado (último cambio u OK)','Días sin modificar',
                        'Última impresión de etiqueta','¿Etiqueta al día?'];
       const data = rows.map(r => {
         const dias = daysSince(r.ultima_modificacion_precio);
@@ -3242,6 +3255,7 @@ const Informes = (() => {
           tocado === null ? '' : (tocado ? 'Sí' : 'No'),
           r.precio_venta, '',
           r.ultima_modificacion_precio ? r.ultima_modificacion_precio.slice(0,10) : 'Nunca',
+          r.precio_confirmado ? r.precio_confirmado.slice(0,10) : 'Nunca',
           dias ?? 'Nunca',
           r.ultima_impresion_etiqueta ? r.ultima_impresion_etiqueta.slice(0,10) : 'Nunca',
           r.pendiente_imprimir ? 'Desactualizada' : 'Al día'];
