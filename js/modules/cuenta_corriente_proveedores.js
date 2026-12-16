@@ -1488,6 +1488,9 @@ const CuentaCorrienteProveedores = (() => {
 
   // Renders shell (header + filters) once; subsequent filter changes only update the table
   function renderLista() {
+    // Los botones de arriba (+ Registrar Pago / NC / ND) se estilan con el CSS de estos módulos.
+    PagoWizard.ensureCss();
+    NotaCreditoWizard.ensureCss();
     const root = ge('ccprov-root');
     if (!root) return;
 
@@ -2241,6 +2244,9 @@ const CuentaCorrienteProveedores = (() => {
   }
 
   function renderDetalle(proveedorId, proveedorNombre) {
+    // Los botones de arriba (+ Registrar Pago / NC / ND) se estilan con el CSS de estos módulos.
+    PagoWizard.ensureCss();
+    NotaCreditoWizard.ensureCss();
     state.view = 'detalle';
     state.proveedorId = proveedorId;
     state.proveedorNombre = proveedorNombre;
