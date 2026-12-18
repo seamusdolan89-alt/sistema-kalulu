@@ -1635,6 +1635,15 @@ const CuentaCorrienteProveedores = (() => {
   // Orden de pago: el resumen del pago para mandarle al proveedor. Lo ve cualquiera, en cualquier superficie.
   const btnVerPago = (pagoId) =>
     `<button class="ledger-btn-ver" data-ver-pago="${esc(pagoId)}" title="Ver la orden de pago (para imprimir o mandar al proveedor)">Ver</button>`;
+  // Quién cargó el pago o la NC (solo en pantalla: no va en la orden de pago que se le manda al proveedor).
+  const cargadoPor = (pagoId) => {
+    const nombre = window.SGA_DB.query(
+      `SELECT u.nombre FROM pagos_proveedores p JOIN usuarios u ON u.id = p.usuario_id WHERE p.id = ?`, [pagoId]
+    )[0]?.nombre;
+    return nombre
+      ? `<span class="ledger-autor" style="font-size:11px;color:#6b7785;margin-left:6px;white-space:nowrap">Cargado por ${esc(nombre)}</span>`
+      : '';
+  };
   const btnCompletar = (pagoId, provisoria) => provisoria && puedeAnularPagos()
     ? `<button class="ledger-btn-completar" data-completar-nc="${esc(pagoId)}" title="Cargar el N° y el importe de la NC real del proveedor">Completar NC</button>`
     : '';
@@ -1669,7 +1678,7 @@ const CuentaCorrienteProveedores = (() => {
                 ${e.tipo === 'nc' ? btnCompletar(e.id, e.provisoria) : ''}
                 ${e.es_nd ? btnsND(e.id) : ''}
                 ${e.tipo === 'pago' ? btnVerPago(e.id) : ''}
-                ${e.tipo === 'pago' || e.tipo === 'nc' ? btnAnular(e.id) : ''}
+                ${e.tipo === 'pago' || e.tipo === 'nc' ? btnAnular(e.id) + cargadoPor(e.id) : ''}
               </td>
               <td class="right">${e.debe > 0 ? `<span class="ledger-debe">${fmt$(e.debe)}</span>` : '—'}</td>
               <td class="right">${e.haber > 0 ? `<span class="ledger-haber">${fmt$(e.haber)}</span>` : '—'}</td>
@@ -1733,7 +1742,7 @@ const CuentaCorrienteProveedores = (() => {
                 <tr class="ledger-row-imp">
                   <td>${fmtFecha(i.fecha)}</td>
                   <td><span class="ledger-type-badge ${i.es_nc ? 'ledger-type-nc' : 'ledger-type-pago'}">${i.es_nc ? 'NC' : 'Pago'}</span></td>
-                  <td><span class="ledger-imp-ref">${esc(i.desc)}</span> ${i.es_nc ? '' : btnVerPago(i.pago_id)}${btnCompletar(i.pago_id, i.provisoria)}${btnAnular(i.pago_id)}</td>
+                  <td><span class="ledger-imp-ref">${esc(i.desc)}</span> ${i.es_nc ? '' : btnVerPago(i.pago_id)}${btnCompletar(i.pago_id, i.provisoria)}${btnAnular(i.pago_id)}${cargadoPor(i.pago_id)}</td>
                   <td class="right">—</td>
                   <td class="right"><span class="ledger-haber">${fmt$(i.monto)}</span></td>
                   <td class="right">—</td>
@@ -1772,7 +1781,7 @@ const CuentaCorrienteProveedores = (() => {
                     <div style="display:flex;gap:6px;justify-content:flex-end;align-items:center">
                       <button class="ledger-btn-imputar" data-imputar-pago="${esc(p.id)}"
                               data-credito="${p.credito_disponible}">Imputar…</button>
-                      ${p.es_nc ? '' : btnVerPago(p.id)}${btnCompletar(p.id, p.provisoria)}${btnAnular(p.id)}
+                      ${p.es_nc ? '' : btnVerPago(p.id)}${btnCompletar(p.id, p.provisoria)}${btnAnular(p.id)}${cargadoPor(p.id)}
                     </div>
                   </td>
                 </tr>`).join('')}
