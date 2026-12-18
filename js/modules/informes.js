@@ -9,6 +9,7 @@ import Buscador from './buscador_productos.js?v=4';
 // operaciones_stock.js: el wizard de familia se abre tambien desde "Precios y Etiquetas".
 import Familia from './familia.js';
 import RevisionPrecios from './revision_precios_import.js?v=1';
+import TablaFiltros from './tabla_filtros.js?v=1';
 // Unica via de impresion de etiquetas (marca "ultima impresion"): la usa "Bajas de Precio".
 import Etiquetas from './etiquetas.js';
 import CodigosProveedor from './codigos_proveedor.js';
@@ -84,6 +85,7 @@ const Informes = (() => {
     desde: '',
     hasta: '',
     sucursalId: null,
+    pe: { filtros: {}, orden: null, rapido: { atrasados: false, nunca: false }, vista: null },
     user: null,
     data: null,
     diasSinMovimiento: 90,
@@ -1246,6 +1248,8 @@ const Informes = (() => {
             break;
           case 'precios_etiquetas':
             state.data = queryPreciosEtiquetas();
+            // Al volver a generar se conservan los filtros puestos; la lista se recalcula.
+            state.pe.vista = null;
             resultsEl.innerHTML = renderPreciosEtiquetas(state.data);
             break;
           case 'bajas_precio':
@@ -2240,6 +2244,73 @@ const Informes = (() => {
 
   // ── REPORT: Precios y Etiquetas ─────────────────────────────────────────────
 
+  // ── Precios y Etiquetas: filtros por columna y desde los KPI ────────────────
+  // La lista visible (state.pe.vista) se calcula al cambiar un filtro u orden y queda fija al
+  // editar un precio o dar el OK: la fila no salta de lugar ni desaparece mientras se trabaja.
+
+  const peEstadoInicial = () => ({ filtros: {}, orden: null, rapido: { atrasados: false, nunca: false }, vista: null });
+
+  function peColumnas() {
+    const texto = (key, label, campo) => ({ key, label, tipo: 'texto', val: r => r[campo] || null, txt: r => r[campo] || '(vacío)' });
+    const num = (key, label, val, txt) => ({ key, label, tipo: 'num', val, txt: r => val(r) === null ? '—' : txt(val(r)) });
+    const fecha = (key, label, campo) => ({ key, label, tipo: 'fecha',
+      val: r => r[campo] ? r[campo].slice(0, 10) : null, txt: r => r[campo] ? fmtFechaCorta(r[campo].slice(0, 10)) : 'Nunca' });
+    const siNo = (key, label, val) => ({ key, label, tipo: 'texto', val, txt: r => val(r) || '—' });
+    const n = v => v === null || v === undefined ? null : Number(v);
+    return [
+      texto('codigo', 'Código', 'codigo'),
+      texto('nombre', 'Nombre', 'nombre'),
+      texto('categoria', 'Categoría', 'categoria'),
+      texto('proveedor', 'Proveedor', 'proveedor'),
+      num('stock', 'Stock', r => Number(r.stock_actual || 0), v => fmtNum(v)),
+      num('vendidas', `Vendidas (${state.ventasDiasPrecio}d)`, r => Number(r.cant_vendida || 0), v => fmtNum(v)),
+      ...(puedeVerCostos() ? [
+        num('costo', 'Costo', r => r.costo ? n(r.costo) : null, v => fmtPeso(v)),
+        num('margen', 'Margen %', r => margenPct(r.costo, r.precio_venta), v => v.toFixed(1) + '%'),
+      ] : []),
+      fecha('compra', 'Última compra', 'compra_fecha'),
+      siNo('costo_cambio', '¿Costo cambió?', r => r.compra_fecha ? (r.compra_costo_modificado ? 'Sí' : 'No') : null),
+      siNo('tocado', '¿Precio tocado desde la compra?', r => { const t = precioTocadoDesdeCompra(r); return t === null ? null : (t ? 'Sí' : 'No'); }),
+      num('precio', 'Precio actual', r => Number(r.precio_venta || 0), v => fmtPeso(v)),
+      fecha('modif', 'Última modif. precio', 'ultima_modificacion_precio'),
+      fecha('confirmado', 'Precio confirmado', 'precio_confirmado'),
+      { ...num('dias', 'Días sin modificar', r => daysSince(r.ultima_modificacion_precio), v => `${v}d`),
+        txt: r => { const d = daysSince(r.ultima_modificacion_precio); return d === null ? 'Nunca' : `${d}d`; } },
+      fecha('impresion', 'Última impresión etiqueta', 'ultima_impresion_etiqueta'),
+      siNo('etiqueta', '¿Etiqueta al día?', r => r.pendiente_imprimir ? 'Desactualizada' : 'Al día'),
+    ];
+  }
+
+  function peVisibles() {
+    const rows = state.data || [];
+    const pe = state.pe;
+    if (!pe.vista) {
+      const base = rows.filter(r => (!pe.rapido.atrasados || precioAtrasado(r)) && (!pe.rapido.nunca || !r.ultima_modificacion_precio));
+      pe.vista = TablaFiltros.aplicar(base, peColumnas(), pe).map(r => r.id);
+    }
+    const porId = new Map(rows.map(r => [r.id, r]));
+    return pe.vista.map(id => porId.get(id)).filter(Boolean);
+  }
+
+  const peHayFiltros = () => Object.keys(state.pe.filtros).length > 0 || state.pe.rapido.atrasados || state.pe.rapido.nunca;
+
+  function peTh(key, extra = '') {
+    const col = peColumnas().find(c => c.key === key);
+    const filtrada = !!state.pe.filtros[key];
+    const orden = state.pe.orden?.key === key ? (state.pe.orden.dir === 1 ? '↑' : '↓') : '';
+    return `<th${col.tipo === 'num' ? ' class="num"' : ''}${extra}>${esc(col.label)}
+      <button type="button" class="inf-col-filtro" data-col="${key}" aria-label="Filtrar u ordenar ${esc(col.label)}"
+        aria-pressed="${filtrada}" title="Filtrar u ordenar"
+        style="margin-left:4px;border:1px solid ${filtrada || orden ? '#1565c0' : '#c5ced9'};border-radius:4px;cursor:pointer;padding:0 4px;font-size:11px;line-height:16px;background:${filtrada ? '#1565c0' : '#fff'};color:${filtrada ? '#fff' : '#1a2e4a'}">${filtrada ? '▼' : '▾'}${orden}</button></th>`;
+  }
+
+  function peKpiFiltro(id, activo, clase, etiqueta, valor, claseValor = '') {
+    return `<button type="button" class="inf-kpi ${clase}" data-pe-kpi="${id}" aria-pressed="${activo}"
+      title="${activo ? 'Quitar este filtro' : 'Ver solo estos productos'}"
+      style="cursor:pointer;text-align:left;font:inherit;${activo ? 'outline:3px solid #1565c0;outline-offset:-1px' : ''}">
+      <div class="inf-kpi-label">${etiqueta}</div><div class="inf-kpi-value ${claseValor}">${valor}</div></button>`;
+  }
+
   function renderPreciosEtiquetas(rows) {
     const verCostos  = puedeVerCostos();
     const editable   = puedeEditarPrecios();
@@ -2252,6 +2323,7 @@ const Informes = (() => {
       : `Sin cambios de precio hace ${state.diasSinModificarPrecio}+ días`)
       + ` · Ventas: últimos ${state.ventasDiasPrecio} días`
       + (state.soloConStockPrecio ? ' · Solo con stock' : '');
+    const visibles = peVisibles();
     return `
       <div class="inf-report-header">
         <div class="inf-report-title">
@@ -2268,28 +2340,32 @@ const Informes = (() => {
       <div class="inf-kpi-row">
         <div class="inf-kpi"><div class="inf-kpi-label">Productos</div><div class="inf-kpi-value">${rows.length}</div></div>
         <div class="inf-kpi"><div class="inf-kpi-label">Con stock</div><div class="inf-kpi-value">${conStock}</div></div>
-        <div class="inf-kpi danger"><div class="inf-kpi-label">Costo subió y precio no</div><div class="inf-kpi-value text-danger">${atrasados}</div></div>
-        <div class="inf-kpi"><div class="inf-kpi-label">Nunca modificaron precio</div><div class="inf-kpi-value">${nuncaPrecio}</div></div>
+        ${peKpiFiltro('atrasados', state.pe.rapido.atrasados, 'danger', 'Costo subió y precio no', atrasados, 'text-danger')}
+        ${peKpiFiltro('nunca', state.pe.rapido.nunca, '', 'Nunca modificaron precio', nuncaPrecio)}
         <div class="inf-kpi highlight"><div class="inf-kpi-label">Etiqueta desactualizada</div><div class="inf-kpi-value">${pendientes}</div></div>
       </div>
       ${editable ? `<div class="inf-hint" style="font-size:12px;color:var(--color-text-secondary);margin:4px 0 8px">
         Escribí el precio nuevo en la columna <b>Nuevo precio</b> y apretá Enter (o salí del campo) para guardarlo.
         Si el producto es de una familia, te pregunta si querés sincronizar al resto.</div>` : ''}
+      ${rows.length && (peHayFiltros() || state.pe.orden) ? `<div id="inf-pe-estado" style="font-size:13px;margin:4px 0 8px">
+        Mostrando <b>${visibles.length}</b> de ${rows.length} productos ·
+        <button type="button" id="inf-pe-limpiar" class="btn btn-sm">Quitar filtros y orden</button></div>` : ''}
       ${rows.length === 0 ? `<div class="inf-empty">No hay productos en el filtro seleccionado.</div>` : `
         <div class="inf-table-wrap">
           <table class="inf-table">
             <thead><tr>
-              <th>Código</th><th>Nombre</th><th>Categoría</th><th>Proveedor</th>
-              <th class="num">Stock</th><th class="num">Vendidas (${state.ventasDiasPrecio}d)</th>
-              ${verCostos ? '<th class="num">Costo</th><th class="num">Margen %</th>' : ''}
-              <th>Última compra</th><th>¿Costo cambió?</th><th>¿Precio tocado desde la compra?</th>
-              <th class="num">Precio actual</th>
+              ${peTh('codigo')}${peTh('nombre')}${peTh('categoria')}${peTh('proveedor')}
+              ${peTh('stock')}${peTh('vendidas')}
+              ${verCostos ? peTh('costo') + peTh('margen') : ''}
+              ${peTh('compra')}${peTh('costo_cambio')}${peTh('tocado')}
+              ${peTh('precio')}
               ${editable ? '<th class="num">Nuevo precio</th>' : ''}
-              <th>Última modif. precio</th><th title="La fecha más nueva entre el último cambio de precio y la última vez que le diste el OK">Precio confirmado</th>${editable ? '<th></th>' : ''}<th class="num">Días sin modificar</th>
-              <th>Última impresión etiqueta</th><th>¿Etiqueta al día?</th>
+              ${peTh('modif')}${peTh('confirmado', ' title="La fecha más nueva entre el último cambio de precio y la última vez que le diste el OK"')}${editable ? '<th></th>' : ''}${peTh('dias')}
+              ${peTh('impresion')}${peTh('etiqueta')}
             </tr></thead>
             <tbody>
-              ${rows.map(r => {
+              ${visibles.length ? '' : '<tr><td colspan="20">Ningún producto coincide con los filtros.</td></tr>'}
+              ${visibles.map(r => {
                 const diasPrecio   = daysSince(r.ultima_modificacion_precio);
                 const diasPrecioStr = diasPrecio === null
                   ? '<span class="text-danger bold">Nunca</span>'
@@ -2337,6 +2413,21 @@ const Informes = (() => {
 
   function attachPreciosListeners() {
     if (state.reporte !== 'precios_etiquetas') return;
+    const refrescar = () => { state.pe.vista = null; rerenderPreciosEtiquetas(); };
+    document.querySelectorAll('.inf-col-filtro').forEach(btn => btn.addEventListener('click', () => {
+      const columnas = peColumnas();
+      const rapido = state.pe.rapido;
+      TablaFiltros.abrirMenu({
+        ancla: btn, columna: columnas.find(c => c.key === btn.dataset.col), columnas,
+        filas: (state.data || []).filter(r => (!rapido.atrasados || precioAtrasado(r)) && (!rapido.nunca || !r.ultima_modificacion_precio)),
+        estado: state.pe, alCambiar: refrescar,
+      });
+    }));
+    document.querySelectorAll('[data-pe-kpi]').forEach(btn => btn.addEventListener('click', () => {
+      state.pe.rapido[btn.dataset.peKpi] = !state.pe.rapido[btn.dataset.peKpi];
+      refrescar();
+    }));
+    ge('inf-pe-limpiar')?.addEventListener('click', () => { state.pe = peEstadoInicial(); refrescar(); });
     const inputs = [...document.querySelectorAll('.inf-pe-nuevo')];
     inputs.forEach((inp, i) => {
       inp.addEventListener('input', () => mostrarPrevisualizacion(inp));
@@ -3124,8 +3215,9 @@ const Informes = (() => {
 
   // rowsOverride / sinFiltros: solo "Precios y Etiquetas" -> "Excel (todos)".
   function buildExportRows(rowsOverride = null, sinFiltros = false) {
-    const rows    = rowsOverride || state.data || [];
     const rep     = state.reporte;
+    // "Precios y Etiquetas" exporta lo que se ve (filtros y orden de columnas); "(todos)" pasa su propia lista.
+    const rows    = rowsOverride || (rep === 'precios_etiquetas' ? peVisibles() : state.data) || [];
     const title   = REPORTES.find(r => r.id === rep)?.label || rep;
     const periodo = rep === 'aging_cc'    ? `Estado al ${new Date().toLocaleDateString('es-AR')}` :
                     rep === 'stock_muerto' ? `Sin ventas en los últimos ${state.diasSinMovimiento} días` :
@@ -3135,7 +3227,8 @@ const Informes = (() => {
                       ? 'Todos los productos'
                       : `Sin cambios de precio hace ${state.diasSinModificarPrecio}+ días`)
                       + ` · Ventas: últimos ${state.ventasDiasPrecio} días`
-                      + (!sinFiltros && state.soloConStockPrecio ? ' · Solo con stock' : '') :
+                      + (!sinFiltros && state.soloConStockPrecio ? ' · Solo con stock' : '')
+                      + (!sinFiltros && peHayFiltros() ? ' · Con filtros de columna' : '') :
                     `Período: ${fmtPeriodo()}`;
 
     if (rep === 'ventas_producto' || rep === 'analitica_producto') {
@@ -3312,7 +3405,7 @@ const Informes = (() => {
     URL.revokeObjectURL(url);
   }
 
-  return { init };
+  return { init, destroy: () => TablaFiltros.cerrar() };
 })();
 
 export default Informes;
