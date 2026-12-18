@@ -91,6 +91,24 @@ def main():
         vuelto_text = page.locator("#efectivo-vuelto").inner_text()
         assert "1.430" in vuelto_text, f"Debería mostrar el vuelto exacto $1.430: {vuelto_text!r}"
 
+        assert page.locator(".redondeo-btn--exacto").count() == 0, "$1.430 no se arma con billetes redondos"
+
+        print("--- Vuelto que se arma justo: paga $18.870, vuelto $300 -> exacto primero ---")
+        recibe.fill("18870")
+        page.wait_for_timeout(300)
+        exacto = page.locator(".redondeo-btn").first
+        assert "redondeo-btn--exacto" in exacto.get_attribute("class"), "La primera opcion debe ser el vuelto exacto"
+        assert "300" in exacto.inner_text() and "200" in exacto.inner_text() and "100" in exacto.inner_text(), exacto.inner_text()
+        exacto.click()
+        assert "exacto" in page.locator("#redondeo-aplicado").inner_text().lower()
+
+        print("--- Vuelto grande que se arma justo ($81.500) ---")
+        recibe.fill("100070")
+        page.wait_for_timeout(300)
+        assert "81.500" in page.locator(".redondeo-btn--exacto").inner_text()
+        recibe.fill("20000")
+        page.wait_for_timeout(300)
+
         print("--- Debe sugerir $1.500 (1x$500 + 1x$1000) como primera opción ---")
         box = page.locator("#redondeo-box")
         assert box.count() == 1 and box.is_visible(), "El bloque de sugerencias de redondeo debería aparecer"

@@ -1236,11 +1236,35 @@ export const POS = (() => {
     // las denominaciones ya cargadas en el recuento de Caja (window.SGA_Caja.
     // getDenominaciones), no una lista aparte — si el dueño agrega/saca un
     // billete ahí, esto se actualiza solo.
+    // Billetes con los que se arma el vuelto EXACTO usando solo billetes "redondos" (de $100 para
+    // arriba); null si no se puede (ej. $1.430). Pedido del dueño, 18/12/2026.
+    const billetesExactos = (monto, denoms) => {
+      let resto = Math.round(monto * 100);
+      const billetes = [];
+      for (const d of denoms.map(Number).filter(d => d >= 100).sort((a, b) => b - a)) {
+        while (resto >= d * 100) { billetes.push(d); resto -= d * 100; }
+      }
+      return resto === 0 && billetes.length ? billetes : null;
+    };
+    const billetesTxt = billetes => [...new Set(billetes)].map(d => {
+      const n = billetes.filter(x => x === d).length;
+      return (n > 1 ? `${n}×` : '') + formatCurrency(d);
+    }).join(' + ');
+
     const buildRedondeoHtml = (vueltoExacto, ventaTotal) => {
       if (!window.SGA_Caja?.getDenominaciones) return '';
       const denoms = window.SGA_Caja.getDenominaciones();
       const sug = window.SGA_Utils.sugerirRedondeoVuelto({ vueltoExacto, totalVenta: ventaTotal, denominaciones: denoms });
-      if (!sug.normales.length && !sug.extendidas.length) return '';
+      const exactos = billetesExactos(vueltoExacto, denoms);
+      const hayRedondeo = sug.normales.length > 0 || sug.extendidas.length > 0;
+      if (!hayRedondeo && !exactos) return '';
+      const btnExacto = exactos ? `
+        <button type="button" class="redondeo-btn redondeo-btn--exacto" data-monto="${vueltoExacto}" data-descuento="0" data-pct="0">
+          ${formatCurrency(vueltoExacto)}
+          <span class="redondeo-btn-sub">${billetesTxt(exactos)} · exacto</span>
+        </button>` : '';
+      const titulo = !hayRedondeo ? '💵 Vuelto con billetes:'
+        : exactos ? '💵 Vuelto exacto, o redondeado:' : '💡 ¿Sin billetes chicos? Redondeá el vuelto:';
 
       const pctTxt = pct => String(Math.round(pct * 10) / 10).replace('.', ',');
       const btn = (c, extra = '') => `
@@ -1250,8 +1274,8 @@ export const POS = (() => {
         </button>`;
 
       let html = `<div class="redondeo-box" id="redondeo-box">
-        <div class="redondeo-titulo">💡 ¿Sin billetes chicos? Redondeá el vuelto:</div>
-        <div class="redondeo-opciones">${sug.normales.map(c => btn(c)).join('')}</div>`;
+        <div class="redondeo-titulo">${titulo}</div>
+        <div class="redondeo-opciones">${btnExacto}${sug.normales.map(c => btn(c)).join('')}</div>`;
       if (sug.extendidas.length) {
         html += `
           <button type="button" id="redondeo-ver-mas" class="redondeo-ver-mas">Ver opciones hasta 10% ▾</button>
@@ -1298,7 +1322,7 @@ export const POS = (() => {
           if (aplicado) {
             if (state.redondeoSeleccionado) {
               aplicado.style.display = 'block';
-              aplicado.innerHTML = `<span style="color:#2E7D32;font-weight:600">✓ Vuelto redondeado a ${formatCurrency(monto)}</span>`;
+              aplicado.innerHTML = `<span style="color:#2E7D32;font-weight:600">✓ ${descuento > 0 ? 'Vuelto redondeado a' : 'Vuelto exacto:'} ${formatCurrency(monto)}</span>`;
             } else {
               aplicado.style.display = 'none';
               aplicado.innerHTML = '';
