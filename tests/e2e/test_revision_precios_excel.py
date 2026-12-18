@@ -98,7 +98,7 @@ def main():
         # El informe muestra "Precio confirmado" y el boton OK por fila marca una mas.
         hoy = page.evaluate("() => new Date().toISOString().slice(0,10).split('-').reverse().join('/')")
         page.wait_for_selector(f"tr[data-pid='{ids['B']}']")
-        cab = [x.lower() for x in page.locator(".inf-table thead th").all_inner_texts()]
+        cab = [x.lower().replace("▾", "").strip() for x in page.locator(".inf-table thead th").all_inner_texts()]
         idx = cab.index("precio confirmado")
         celda = lambda k: page.locator(f"tr[data-pid='{ids[k]}'] td").nth(idx).inner_text()
         assert hoy in celda("B") and hoy in celda("A"), (celda("B"), celda("A"))
