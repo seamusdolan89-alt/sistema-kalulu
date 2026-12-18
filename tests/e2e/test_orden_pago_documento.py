@@ -61,12 +61,19 @@ def main():
             page.locator(modo).click()
             page.wait_for_selector("[data-ver-pago]")
             assert page.locator("[data-ver-pago]").count() >= 2, f"faltan botones Ver en {modo}"
+        autor = page.evaluate("(id) => window.SGA_DB.query('SELECT nombre FROM usuarios WHERE id=?', [id])[0].nombre", info["usuarioId"])
+        for modo in ("#btn-ledger-plano", "#btn-ledger-agrupado"):
+            page.locator(modo).click()
+            page.wait_for_selector(".ledger-autor")
+            assert f"Cargado por {autor}" in page.locator(".ledger-autor").first.inner_text(), modo
+        print("OK: cada pago dice quien lo cargo, en las dos vistas")
         page.locator(f'[data-ver-pago="{p2}"]').first.click()
         page.wait_for_selector("#sga-op-vista")
         marco = page.frame_locator("#sga-op-vista")
         texto = marco.locator("body").inner_text()
         for esperado in ("ORDEN DE PAGO", "REF-98765", "0001-1001", "0001-1002", "Cancelado", "TOTAL PAGADO"):
             assert esperado in texto, f"falta '{esperado}' en la orden:\n{texto}"
+        assert "Cargado por" not in texto, "El documento para el proveedor no lleva quien lo cargo"
         print("OK: el boton Ver abre el documento con todo")
 
         # Escape cierra solo el documento.
