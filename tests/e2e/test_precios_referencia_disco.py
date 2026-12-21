@@ -72,7 +72,9 @@ def main():
     sepa._estado.update(indice=indice, revisado=float("inf"))     # sin bajar nada
 
     servidor.pedir_disco = disco_falso
-    local = servidor.ThreadingHTTPServer(("127.0.0.1", servidor.PUERTO), servidor.Pedidos)
+    servidor.PUERTO = 7799
+    servidor.HOSTS = {"127.0.0.1:7799"}
+    local = servidor.Servidor(("127.0.0.1", servidor.PUERTO), servidor.Pedidos)
     threading.Thread(target=local.serve_forever, daemon=True).start()
 
     # Una web ajena no puede usarlo.
@@ -87,6 +89,16 @@ def main():
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(viewport={"width": 1700, "height": 1100}, accept_downloads=True)
         context.route("**/*", block_firebase)
+        # La pantalla llama al 7789; se desvía al servidor de este test.
+        def desviar(route):
+            try:
+                pedido = route.request
+                resp = route.fetch(url=pedido.url.replace(":7789/", ":7799/"),
+                                   headers=dict(pedido.all_headers(), host="127.0.0.1:7799"))
+                route.fulfill(response=resp)
+            except Exception:
+                route.abort()
+        context.route("http://127.0.0.1:7789/**", desviar)
         enable_dev_mode(context)
         page = context.new_page()
         errores = []

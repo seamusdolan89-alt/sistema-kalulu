@@ -179,6 +179,44 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* ── PRECIOS Y ETIQUETAS: columnas y pantalla completa ───────────────────── */
+  .inf-pe-cols { position: relative; }
+  .inf-pe-cols > summary { list-style: none; cursor: pointer; }
+  .inf-pe-cols > div {
+    position: absolute; right: 0; top: calc(100% + 4px); z-index: 20;
+    background: #fff; color: #1a2e4a; border: 1px solid #c5ced9; border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 8px 12px; width: 240px;
+    max-height: 70vh; overflow: auto; font-size: 13px; text-align: left;
+  }
+  .inf-pe-cols label { display: flex; gap: 8px; align-items: center; padding: 3px 0; cursor: pointer; }
+  .inf-pe-cols input { width: auto; flex: none; }
+
+  body.inf-pe-full #inf-results {
+    position: fixed; inset: 0; z-index: 1100; background: #fff;
+    display: flex; flex-direction: column; padding: 0; margin: 0; overflow: auto;
+  }
+  body.inf-pe-full #inf-results > * { flex: none; }
+  body.inf-pe-full #inf-results .inf-report-header {
+    background: linear-gradient(135deg, #1a2e4a, #1e3a5f); color: #fff; margin: 0; padding: 8px 12px;
+  }
+  body.inf-pe-full #inf-results .inf-report-title h3 { color: #fff; text-transform: uppercase; }
+  body.inf-pe-full #inf-results .inf-periodo { color: #cfd8e6; }
+  body.inf-pe-full #inf-results .inf-export-btns .btn { background: #fff; color: #1a2e4a; }
+  body.inf-pe-full #inf-results .inf-kpi-row { padding: 6px 12px; margin: 0; }
+  body.inf-pe-full #inf-results .inf-kpi { padding: 4px 10px; }
+  body.inf-pe-full #inf-results .inf-hint, body.inf-pe-full #inf-results #inf-pe-estado { padding: 0 12px; }
+  body.inf-pe-full #inf-results .inf-table-wrap { flex: 1 1 0; min-height: 240px; overflow: auto; padding: 0 8px; }
+  body.inf-pe-full #inf-results .inf-pe-tabla { min-width: 0; font-size: 12px; }
+  body.inf-pe-full #inf-results .inf-pe-tabla th {
+    position: sticky; top: 0; z-index: 2; white-space: normal; vertical-align: bottom; padding: 5px 4px;
+  }
+  body.inf-pe-full #inf-results .inf-pe-tabla td { padding: 4px; }
+  body.inf-pe-full #inf-results .inf-pe-tabla .inf-pe-nuevo { width: 80px !important; height: 28px; min-height: 0; padding: 2px 6px; }
+  body.inf-pe-full #inf-results .inf-pe-tabla td:nth-child(2) { min-width: 210px; }
+  body.inf-pe-full #inf-results .inf-pe-tabla td.num { white-space: nowrap; }
+  /* El asistente de familia se abre por encima de la pantalla completa. */
+  body.inf-pe-full .cv2-her-overlay { z-index: 1200; }
+
   /* ── TABLE ───────────────────────────────────────────────────────────────── */
   .inf-table-wrap {
     overflow-x: auto;

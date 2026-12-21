@@ -2342,6 +2342,8 @@ const Informes = (() => {
           <span class="inf-periodo">${esc(filtroLabel)}</span>
         </div>
         <div class="inf-export-btns">
+          <button type="button" id="inf-btn-pantalla" class="btn btn-sm" title="Ver la tabla a pantalla completa (Esc para volver)">${pePantallaCompleta() ? '← Volver' : '⛶ Pantalla completa'}</button>
+          <details class="inf-pe-cols"><summary class="btn btn-sm">Columnas ▾</summary><div id="inf-pe-cols-lista"></div></details>
           <button id="inf-btn-excel" class="btn btn-sm inf-btn-excel">↓ Excel</button>
           <button id="inf-btn-excel-todos" class="btn btn-sm" title="Descarga todos los productos activos, sin los filtros de arriba">↓ Excel (todos)</button>
           <button id="inf-btn-csv"   class="btn btn-sm">↓ CSV</button>
@@ -2364,7 +2366,7 @@ const Informes = (() => {
         <button type="button" id="inf-pe-limpiar" class="btn btn-sm">Quitar filtros y orden</button></div>` : ''}
       ${rows.length === 0 ? `<div class="inf-empty">No hay productos en el filtro seleccionado.</div>` : `
         <div class="inf-table-wrap">
-          <table class="inf-table">
+          <table class="inf-table inf-pe-tabla">
             <thead><tr>
               ${peTh('codigo')}${peTh('nombre')}${peTh('categoria')}${peTh('proveedor')}
               ${peTh('stock')}${peTh('vendidas')}
@@ -2372,8 +2374,8 @@ const Informes = (() => {
               ${peTh('compra')}${peTh('costo_cambio')}${peTh('tocado')}
               ${peTh('precio')}
               ${conRef ? peTh('disco') + peTh('vs_disco') + peTh('zona') + peTh('vs_zona') : ''}
-              ${editable ? '<th class="num">Nuevo precio</th>' : ''}
-              ${peTh('modif')}${peTh('confirmado', ' title="La fecha más nueva entre el último cambio de precio y la última vez que le diste el OK"')}${editable ? '<th></th>' : ''}${peTh('dias')}
+              ${editable ? '<th class="num" data-col="nuevo">Nuevo precio</th>' : ''}
+              ${peTh('modif')}${peTh('confirmado', ' title="La fecha más nueva entre el último cambio de precio y la última vez que le diste el OK"')}${editable ? '<th data-col="ok"></th>' : ''}${peTh('dias')}
               ${peTh('impresion')}${peTh('etiqueta')}
             </tr></thead>
             <tbody>
@@ -2473,6 +2475,68 @@ const Informes = (() => {
       // Si mientras tanto se cambió de informe, no redibujar encima.
       if (state.reporte === 'precios_etiquetas' && boton()) { state.pe.vista = null; rerenderPreciosEtiquetas(); }
     }
+  }
+
+  // ── Precios y Etiquetas: pantalla completa y columnas visibles ──────────────
+
+  const CLAVE_COLS = 'sga_precios_columnas_ocultas';   // por equipo, no sincroniza
+  const CLASE_FULL = 'inf-pe-full';
+  const pePantallaCompleta = () => document.body.classList.contains(CLASE_FULL);
+
+  function colsOcultas() {
+    try { return new Set(JSON.parse(localStorage.getItem(CLAVE_COLS)) || []); } catch { return new Set(); }
+  }
+
+  function escPantalla(e) {
+    if (e.key !== 'Escape') return;
+    // Con un menú o una ventana encima, Escape es de ellos.
+    const arriba = document.elementFromPoint(2, 2);
+    if (document.getElementById('sga-filtro-menu') || !ge('inf-results')?.contains(arriba)) return;
+    e.preventDefault();
+    ponerPantallaCompleta(false);
+  }
+
+  function ponerPantallaCompleta(si) {
+    document.body.classList.toggle(CLASE_FULL, si);
+    if (si) window.addEventListener('keydown', escPantalla, true);
+    else window.removeEventListener('keydown', escPantalla, true);
+    const boton = ge('inf-btn-pantalla');
+    if (boton) boton.textContent = si ? '← Volver' : '⛶ Pantalla completa';
+  }
+
+  const claveCol = th => th.dataset.col || th.querySelector('.inf-col-filtro')?.dataset.col || '';
+
+  function aplicarColumnas() {
+    const tabla = document.querySelector('.inf-pe-tabla');
+    if (!tabla) return;
+    const ocultas = colsOcultas();
+    [...tabla.querySelectorAll('thead th')].forEach((th, i) => {
+      const ocultar = ocultas.has(claveCol(th));
+      tabla.querySelectorAll(`tr > :nth-child(${i + 1}):not([colspan])`).forEach(c => { c.style.display = ocultar ? 'none' : ''; });
+    });
+  }
+
+  // La lista sale del encabezado de la tabla, así nunca queda desfasada de las columnas reales.
+  function armarMenuColumnas() {
+    const lista = ge('inf-pe-cols-lista');
+    if (!lista) return;
+    const ocultas = colsOcultas();
+    const nombres = { nuevo: 'Nuevo precio', ok: 'Botón OK' };
+    const columnas = peColumnas();
+    const claves = [...document.querySelectorAll('.inf-pe-tabla thead th')].map(claveCol).filter(k => k && k !== 'nombre');
+    lista.innerHTML = claves.map(k => `<label><input type="checkbox" value="${k}"${ocultas.has(k) ? '' : ' checked'}>
+      ${esc(nombres[k] || columnas.find(c => c.key === k)?.label || k)}</label>`).join('')
+      + '<button type="button" class="btn btn-sm" id="inf-pe-cols-todas">Mostrar todas</button>';
+    const guardar = s => { localStorage.setItem(CLAVE_COLS, JSON.stringify([...s])); aplicarColumnas(); };
+    lista.querySelectorAll('input').forEach(chk => chk.addEventListener('change', () => {
+      const s = colsOcultas();
+      if (chk.checked) s.delete(chk.value); else s.add(chk.value);
+      guardar(s);
+    }));
+    ge('inf-pe-cols-todas').addEventListener('click', () => {
+      lista.querySelectorAll('input').forEach(chk => { chk.checked = true; });
+      guardar(new Set());
+    });
   }
 
   // ── Precios y Etiquetas: edición de precio en la misma pantalla ─────────────
@@ -2886,6 +2950,10 @@ const Informes = (() => {
     // "Precios y Etiquetas": catálogo completo, ignorando los filtros de pantalla.
     ge('inf-btn-excel-todos')?.addEventListener('click', () => exportExcel(queryPreciosEtiquetas(true), true));
     attachPreciosListeners();
+    if (state.reporte !== 'precios_etiquetas') ponerPantallaCompleta(false);
+    ge('inf-btn-pantalla')?.addEventListener('click', () => ponerPantallaCompleta(!pePantallaCompleta()));
+    armarMenuColumnas();
+    aplicarColumnas();
     ge('inf-btn-disco')?.addEventListener('click', compararConDisco);
     ge('inf-btn-revision-excel')?.addEventListener('click', () => RevisionPrecios.abrir({ alTerminar: () => ge('inf-btn-generar')?.click() }));
     document.querySelectorAll('.inf-pe-ok').forEach(btn => btn.addEventListener('click', () => {
@@ -3486,7 +3554,7 @@ const Informes = (() => {
     URL.revokeObjectURL(url);
   }
 
-  return { init, destroy: () => TablaFiltros.cerrar() };
+  return { init, destroy: () => { TablaFiltros.cerrar(); ponerPantallaCompleta(false); } };
 })();
 
 export default Informes;

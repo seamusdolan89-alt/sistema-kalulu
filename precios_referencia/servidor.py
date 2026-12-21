@@ -172,9 +172,14 @@ class Pedidos(BaseHTTPRequestHandler):
         pass
 
 
+class Servidor(ThreadingHTTPServer):
+    # En Windows, reutilizar la dirección deja abrir dos a la vez en el mismo puerto.
+    allow_reuse_address = sys.platform != 'win32'
+
+
 def main():
     try:
-        servidor = ThreadingHTTPServer(('127.0.0.1', PUERTO), Pedidos)
+        servidor = Servidor(('127.0.0.1', PUERTO), Pedidos)
     except OSError:
         sys.exit('El buscador de precios ya está abierto (puerto %d ocupado).' % PUERTO)
     sepa.iniciar()
