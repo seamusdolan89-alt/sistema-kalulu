@@ -10,6 +10,7 @@ import Buscador from './buscador_productos.js?v=4';
 import Familia from './familia.js';
 import RevisionPrecios from './revision_precios_import.js?v=1';
 import TablaFiltros from './tabla_filtros.js?v=1';
+import PreciosRef from './precios_referencia.js?v=1';
 // Unica via de impresion de etiquetas (marca "ultima impresion"): la usa "Bajas de Precio".
 import Etiquetas from './etiquetas.js';
 import CodigosProveedor from './codigos_proveedor.js';
@@ -2250,7 +2251,12 @@ const Informes = (() => {
 
   const peEstadoInicial = () => ({ filtros: {}, orden: null, rapido: { atrasados: false, nunca: false }, vista: null });
 
+  // Precios de Disco ya consultados en este equipo (por id de producto).
+  const refDe = r => PreciosRef.leer()[r.id] || null;
+  const hayPreciosRef = rows => { const g = PreciosRef.leer(); return rows.some(r => g[r.id]); };
+
   function peColumnas() {
+    const refs = PreciosRef.leer();
     const texto = (key, label, campo) => ({ key, label, tipo: 'texto', val: r => r[campo] || null, txt: r => r[campo] || '(vacío)' });
     const num = (key, label, val, txt) => ({ key, label, tipo: 'num', val, txt: r => val(r) === null ? '—' : txt(val(r)) });
     const fecha = (key, label, campo) => ({ key, label, tipo: 'fecha',
@@ -2272,6 +2278,8 @@ const Informes = (() => {
       siNo('costo_cambio', '¿Costo cambió?', r => r.compra_fecha ? (r.compra_costo_modificado ? 'Sí' : 'No') : null),
       siNo('tocado', '¿Precio tocado desde la compra?', r => { const t = precioTocadoDesdeCompra(r); return t === null ? null : (t ? 'Sí' : 'No'); }),
       num('precio', 'Precio actual', r => Number(r.precio_venta || 0), v => fmtPeso(v)),
+      num('disco', 'Precio Disco', r => refs[r.id]?.precio ?? null, v => fmtPeso(v)),
+      num('vs_disco', 'vs Disco', r => PreciosRef.diferencia(refs[r.id], r.precio_venta), v => `${v > 0 ? '+' : ''}${v.toFixed(0)}%`),
       fecha('modif', 'Última modif. precio', 'ultima_modificacion_precio'),
       fecha('confirmado', 'Precio confirmado', 'precio_confirmado'),
       { ...num('dias', 'Días sin modificar', r => daysSince(r.ultima_modificacion_precio), v => `${v}d`),
@@ -2324,6 +2332,7 @@ const Informes = (() => {
       + ` · Ventas: últimos ${state.ventasDiasPrecio} días`
       + (state.soloConStockPrecio ? ' · Solo con stock' : '');
     const visibles = peVisibles();
+    const conRef = hayPreciosRef(rows);
     return `
       <div class="inf-report-header">
         <div class="inf-report-title">
@@ -2334,6 +2343,7 @@ const Informes = (() => {
           <button id="inf-btn-excel" class="btn btn-sm inf-btn-excel">↓ Excel</button>
           <button id="inf-btn-excel-todos" class="btn btn-sm" title="Descarga todos los productos activos, sin los filtros de arriba">↓ Excel (todos)</button>
           <button id="inf-btn-csv"   class="btn btn-sm">↓ CSV</button>
+          ${window.ADMIN_MODE ? '<button id="inf-btn-disco" class="btn btn-sm" title="Trae el precio de Disco Tortuguitas de los productos que se ven en la tabla">Comparar con Disco</button>' : ''}
           ${editable ? '<button id="inf-btn-revision-excel" class="btn btn-sm" title="Subir el Excel con la columna Nuevo precio completa (número = cambia el precio, ok = precio revisado)">↑ Revisión por Excel</button>' : ''}
         </div>
       </div>
@@ -2359,6 +2369,7 @@ const Informes = (() => {
               ${verCostos ? peTh('costo') + peTh('margen') : ''}
               ${peTh('compra')}${peTh('costo_cambio')}${peTh('tocado')}
               ${peTh('precio')}
+              ${conRef ? peTh('disco') + peTh('vs_disco') : ''}
               ${editable ? '<th class="num">Nuevo precio</th>' : ''}
               ${peTh('modif')}${peTh('confirmado', ' title="La fecha más nueva entre el último cambio de precio y la última vez que le diste el OK"')}${editable ? '<th></th>' : ''}${peTh('dias')}
               ${peTh('impresion')}${peTh('etiqueta')}
@@ -2387,6 +2398,7 @@ const Informes = (() => {
                     <td>${r.compra_fecha ? (r.compra_costo_modificado ? '<span class="text-danger bold">Sí</span>' : 'No') : '—'}</td>
                     <td>${tocado === null ? '—' : (tocado ? 'Sí' : (r.compra_costo_modificado ? '<span class="text-danger bold">No</span>' : 'No'))}</td>
                     <td class="num inf-pe-precio">${fmtPeso(r.precio_venta)}</td>
+                    ${conRef ? celdasDisco(r) : ''}
                     ${editable ? `<td class="num">
                       <input type="number" class="inf-pe-nuevo" data-id="${esc(r.id)}" min="0" step="10"
                              data-costo="${r.costo || 0}" data-actual="${r.precio_venta || 0}"
@@ -2407,6 +2419,42 @@ const Informes = (() => {
         </div>
       `}
     `;
+  }
+
+  function celdasDisco(r) {
+    const ref = refDe(r);
+    if (!ref) return '<td class="num">—</td><td class="num">—</td>';
+    const dias = daysSince(ref.fecha);
+    const nota = ref.estado === 'ok' ? '' : PreciosRef.ESTADOS[ref.estado];
+    const detalle = [ref.nombre, `Consultado el ${fmtFechaCorta(ref.fecha.slice(0, 10))}`].filter(Boolean).join(' · ');
+    const link = /^https:\/\/www\.disco\.com\.ar\//.test(ref.link || '') ? ref.link : '';
+    const precio = ref.precio > 0 ? fmtPeso(ref.precio) : '—';
+    const dif = PreciosRef.diferencia(ref, r.precio_venta);
+    return `<td class="num inf-pe-disco" title="${esc(detalle)}">
+        ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${precio}</a>` : precio}
+        ${nota ? `<div style="font-size:11px;color:#8090a0">${esc(nota)}</div>` : ''}
+        ${dias > 7 ? `<div class="text-warning" style="font-size:11px">hace ${dias}d</div>` : ''}</td>
+      <td class="num inf-pe-vsdisco ${dif > 10 ? 'text-danger' : dif < -10 ? 'text-warning' : ''}">${dif === null ? '—' : `${dif > 0 ? '+' : ''}${dif.toFixed(0)}%`}</td>`;
+  }
+
+  async function compararConDisco() {
+    const filas = peVisibles();
+    if (!filas.length) return;
+    const boton = () => ge('inf-btn-disco');
+    boton().disabled = true;
+    boton().textContent = 'Conectando…';
+    try {
+      if (!await PreciosRef.disponible()) {
+        alert('El buscador de precios no está abierto.\n\nAbrí "Iniciar precios.bat" (carpeta precios_referencia del sistema) en esta compu y volvé a apretar el botón.\n\nSi el navegador pregunta si permitís acceder a otras apps de este equipo, elegí Permitir.');
+        return;
+      }
+      await PreciosRef.consultar(filas, (n, total) => { if (boton()) { boton().disabled = true; boton().textContent = `Buscando ${n}/${total}…`; } });
+    } catch (e) {
+      alert('Se cortó la búsqueda de precios: ' + e.message);
+    } finally {
+      // Si mientras tanto se cambió de informe, no redibujar encima.
+      if (state.reporte === 'precios_etiquetas' && boton()) { state.pe.vista = null; rerenderPreciosEtiquetas(); }
+    }
   }
 
   // ── Precios y Etiquetas: edición de precio en la misma pantalla ─────────────
@@ -2820,6 +2868,7 @@ const Informes = (() => {
     // "Precios y Etiquetas": catálogo completo, ignorando los filtros de pantalla.
     ge('inf-btn-excel-todos')?.addEventListener('click', () => exportExcel(queryPreciosEtiquetas(true), true));
     attachPreciosListeners();
+    ge('inf-btn-disco')?.addEventListener('click', compararConDisco);
     ge('inf-btn-revision-excel')?.addEventListener('click', () => RevisionPrecios.abrir({ alTerminar: () => ge('inf-btn-generar')?.click() }));
     document.querySelectorAll('.inf-pe-ok').forEach(btn => btn.addEventListener('click', () => {
       const ts = RevisionPrecios.marcarOk(btn.dataset.id);
@@ -3353,6 +3402,16 @@ const Informes = (() => {
           r.ultima_impresion_etiqueta ? r.ultima_impresion_etiqueta.slice(0,10) : 'Nunca',
           r.pendiente_imprimir ? 'Desactualizada' : 'Al día'];
       });
+      // Al final, para no correr las columnas que ya existían.
+      if (hayPreciosRef(rows)) {
+        headers.push('Precio Disco', 'Mi precio vs Disco %', 'Estado Disco', 'Consultado el', 'Link Disco');
+        rows.forEach((r, i) => {
+          const ref = refDe(r);
+          const dif = PreciosRef.diferencia(ref, r.precio_venta);
+          data[i].push(ref?.precio ?? '', dif === null ? '' : Math.round(dif * 10) / 10,
+            ref ? PreciosRef.ESTADOS[ref.estado] : '', ref ? ref.fecha.slice(0, 10) : '', ref?.link || '');
+        });
+      }
       return { title, periodo, headers, data };
     }
     if (rep === 'sustitutos_grupos') {
