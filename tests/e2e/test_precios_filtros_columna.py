@@ -64,6 +64,8 @@ def main():
         page.locator(f".inf-pe-ok[data-id='{ids['B']}']").click()
         assert any("Beta" in n for n in nombres()) and len(nombres()) == 4, nombres()
         print("OK: la fila no desaparece al dar el OK")
+        # Lo revisado sube arriba (test_precios_revisados.py); acá se prueba el orden por columna sin eso.
+        page.evaluate("localStorage.removeItem('sga_precios_revisados')")
 
         # Orden numerico, combinado con el filtro.
         abrir("precio")
