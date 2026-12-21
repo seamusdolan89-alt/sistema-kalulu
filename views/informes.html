@@ -191,6 +191,17 @@
   .inf-pe-cols label { display: flex; gap: 8px; align-items: center; padding: 3px 0; cursor: pointer; }
   .inf-pe-cols input { width: auto; flex: none; }
 
+  /* Títulos fijos al bajar: la tabla scrollea dentro de su propio marco. */
+  .inf-table-wrap:has(> .inf-pe-tabla) { overflow: auto; max-height: 72vh; }
+  .inf-table-wrap > .inf-pe-tabla { overflow: visible; }
+  .inf-table-wrap > .inf-pe-tabla th { position: sticky; top: 0; z-index: 2; background: #f4f6f9; }
+
+  /* Filas ya revisadas hoy: en gris y bloqueadas. */
+  .inf-pe-tabla tr.inf-pe-revisado td { background: #e9ecf1; color: #6b7787; }
+  .inf-pe-tabla tr.inf-pe-revisado td * { color: inherit !important; }
+  .inf-pe-tabla tr.inf-pe-revisado .inf-pe-nuevo { background: #dde1e8; cursor: not-allowed; }
+  .inf-pe-tabla .inf-pe-editar { margin-left: 6px; padding: 0 6px; font-size: 11px; min-height: 0; }
+
   body.inf-pe-full #inf-results {
     position: fixed; inset: 0; z-index: 1100; background: #fff;
     display: flex; flex-direction: column; padding: 0; margin: 0; overflow: auto;
@@ -205,7 +216,7 @@
   body.inf-pe-full #inf-results .inf-kpi-row { padding: 6px 12px; margin: 0; }
   body.inf-pe-full #inf-results .inf-kpi { padding: 4px 10px; }
   body.inf-pe-full #inf-results .inf-hint, body.inf-pe-full #inf-results #inf-pe-estado { padding: 0 12px; }
-  body.inf-pe-full #inf-results .inf-table-wrap { flex: 1 1 0; min-height: 240px; overflow: auto; padding: 0 8px; }
+  body.inf-pe-full #inf-results .inf-table-wrap { flex: 1 1 0; min-height: 240px; max-height: none; overflow: auto; padding: 0 8px; }
   body.inf-pe-full #inf-results .inf-pe-tabla { min-width: 0; font-size: 12px; }
   body.inf-pe-full #inf-results .inf-pe-tabla th {
     position: sticky; top: 0; z-index: 2; white-space: normal; vertical-align: bottom; padding: 5px 3px;

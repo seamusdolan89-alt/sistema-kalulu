@@ -2333,7 +2333,9 @@ const Informes = (() => {
       : `Sin cambios de precio hace ${state.diasSinModificarPrecio}+ días`)
       + ` · Ventas: últimos ${state.ventasDiasPrecio} días`
       + (state.soloConStockPrecio ? ' · Solo con stock' : '');
-    const visibles = peVisibles();
+    const revisados = revisadosHoy();
+    const visibles = revisadosPrimero(peVisibles());
+    const nRevisados = visibles.filter(r => revisados[r.id]).length;
     const conRef = hayPreciosRef(rows);
     return `
       <div class="inf-report-header">
@@ -2364,6 +2366,8 @@ const Informes = (() => {
       ${rows.length && (peHayFiltros() || state.pe.orden) ? `<div id="inf-pe-estado" style="font-size:13px;margin:4px 0 8px">
         Mostrando <b>${visibles.length}</b> de ${rows.length} productos ·
         <button type="button" id="inf-pe-limpiar" class="btn btn-sm">Quitar filtros y orden</button></div>` : ''}
+      ${nRevisados ? `<div id="inf-pe-revisados" style="font-size:13px;margin:4px 0 8px">
+        <b>${nRevisados}</b> revisado${nRevisados === 1 ? '' : 's'} hoy (arriba, en gris) · quedan <b>${visibles.length - nRevisados}</b></div>` : ''}
       ${rows.length === 0 ? `<div class="inf-empty">No hay productos en el filtro seleccionado.</div>` : `
         <div class="inf-table-wrap">
           <table class="inf-table inf-pe-tabla">
@@ -2387,10 +2391,12 @@ const Informes = (() => {
                   : `<span class="${diasPrecio > 180 ? 'text-danger' : diasPrecio > 90 ? 'text-warning' : ''}">${diasPrecio}d</span>`;
                 const tocado = precioTocadoDesdeCompra(r);
                 const mg = margenPct(r.costo, r.precio_venta);
+                const revisado = !!revisados[r.id];
                 return `
-                  <tr data-pid="${esc(r.id)}"${precioAtrasado(r) ? ' style="background:#fff8e1"' : ''}>
+                  <tr data-pid="${esc(r.id)}"${revisado ? ' class="inf-pe-revisado"' : (precioAtrasado(r) ? ' style="background:#fff8e1"' : '')}>
                     <td class="mono">${esc(r.codigo)}</td>
-                    <td>${esc(r.nombre)}</td>
+                    <td>${esc(r.nombre)}${revisado && editable ? `
+                      <button type="button" class="btn btn-sm inf-pe-editar" data-id="${esc(r.id)}" title="Desbloquear para volver a modificarlo">Editar</button>` : ''}</td>
                     <td>${esc(r.categoria)}</td>
                     <td>${esc(r.proveedor)}</td>
                     <td class="num ${r.stock_actual <= 0 ? 'text-danger' : ''}">${fmtNum(r.stock_actual)}</td>
@@ -2405,13 +2411,13 @@ const Informes = (() => {
                     ${conRef ? celdasDisco(r) : ''}
                     ${editable ? `<td class="num">
                       <input type="number" class="inf-pe-nuevo" data-id="${esc(r.id)}" min="0" step="10"
-                             data-costo="${r.costo || 0}" data-actual="${r.precio_venta || 0}"
+                             data-costo="${r.costo || 0}" data-actual="${r.precio_venta || 0}"${revisado ? ' disabled' : ''}
                              style="width:90px;text-align:right" aria-label="Nuevo precio de ${esc(r.nombre)}">
                       <div class="inf-pe-prev" style="font-size:11px;color:#8090a0;min-height:14px"></div>
                     </td>` : ''}
                     <td>${r.ultima_modificacion_precio ? fmtFechaCorta(r.ultima_modificacion_precio.slice(0,10)) : '<span class="text-danger">Nunca</span>'}</td>
                     <td>${r.precio_confirmado ? fmtFechaCorta(r.precio_confirmado.slice(0,10)) : '<span class="text-danger">Nunca</span>'}</td>
-                    ${editable ? `<td><button class="btn btn-sm inf-pe-ok" data-id="${esc(r.id)}" title="El precio está bien: marcar como revisado hoy">OK</button></td>` : ''}
+                    ${editable ? `<td>${revisado ? '<span title="Revisado hoy">✓</span>' : `<button class="btn btn-sm inf-pe-ok" data-id="${esc(r.id)}" title="El precio está bien: marcar como revisado hoy">OK</button>`}</td>` : ''}
                     <td class="num">${diasPrecioStr}</td>
                     <td>${r.ultima_impresion_etiqueta ? fmtFechaCorta(r.ultima_impresion_etiqueta.slice(0,10)) : '<span class="text-warning">Nunca</span>'}</td>
                     <td>${r.pendiente_imprimir ? '<span class="text-danger bold">Desactualizada</span>' : '<span class="text-success">Al día</span>'}</td>
@@ -2475,6 +2481,32 @@ const Informes = (() => {
       // Si mientras tanto se cambió de informe, no redibujar encima.
       if (state.reporte === 'precios_etiquetas' && boton()) { state.pe.vista = null; rerenderPreciosEtiquetas(); }
     }
+  }
+
+  // ── Precios y Etiquetas: lo ya revisado hoy ─────────────────────────────────
+  // Marca de trabajo de ESTE equipo (no sincroniza): qué filas se confirmaron o
+  // cambiaron hoy desde esta pantalla. El dato del negocio ya queda en el producto.
+
+  const CLAVE_REVISADOS = 'sga_precios_revisados';
+  const hoyLocal = () => new Date().toLocaleDateString('sv-SE');
+
+  function revisadosHoy() {
+    try {
+      const g = JSON.parse(localStorage.getItem(CLAVE_REVISADOS));
+      return g?.dia === hoyLocal() ? g.ids : {};
+    } catch { return {}; }
+  }
+
+  function marcarRevisado(id, si = true) {
+    const ids = revisadosHoy();
+    if (si) ids[id] = Date.now(); else delete ids[id];
+    localStorage.setItem(CLAVE_REVISADOS, JSON.stringify({ dia: hoyLocal(), ids }));
+  }
+
+  // Lo revisado va arriba (lo último primero); el resto queda en su orden.
+  function revisadosPrimero(filas) {
+    const ids = revisadosHoy();
+    return [...filas.filter(r => ids[r.id]).sort((a, b) => ids[b.id] - ids[a.id]), ...filas.filter(r => !ids[r.id])];
   }
 
   // ── Precios y Etiquetas: pantalla completa y columnas visibles ──────────────
@@ -2558,7 +2590,14 @@ const Informes = (() => {
       refrescar();
     }));
     ge('inf-pe-limpiar')?.addEventListener('click', () => { state.pe = peEstadoInicial(); refrescar(); });
-    const inputs = [...document.querySelectorAll('.inf-pe-nuevo')];
+    document.querySelectorAll('.inf-pe-editar').forEach(btn => btn.addEventListener('click', () => {
+      marcarRevisado(btn.dataset.id, false);
+      rerenderPreciosEtiquetas();
+      const campo = document.querySelector(`.inf-pe-nuevo[data-id="${btn.dataset.id}"]`);
+      campo?.scrollIntoView({ block: 'center' });
+      campo?.focus();
+    }));
+    const inputs = [...document.querySelectorAll('.inf-pe-nuevo:not(:disabled)')];
     inputs.forEach((inp, i) => {
       inp.addEventListener('input', () => mostrarPrevisualizacion(inp));
       inp.addEventListener('keydown', e => {
@@ -2623,6 +2662,7 @@ const Informes = (() => {
           [nuevo, ts, ts, id]
         ));
       aplicarPrecioEnFila(row, nuevo, null, ts);
+      marcarRevisado(id);
       window.SGA_Utils.showNotification('Precio actualizado', 'success', 1500);
     } catch (e) {
       guardandoPrecio = false;
@@ -2647,6 +2687,7 @@ const Informes = (() => {
         nuevoPrecio: nuevo,
         onSync: s => {
           const hermano = (state.data || []).find(r => r.id === s.id);
+          if (s.hp) marcarRevisado(s.id);
           if (hermano) aplicarPrecioEnFila(hermano, s.hp ? s.pvNvo : null, s.hc ? s.costoNvo : null,
                                            window.SGA_Utils.formatISODate(new Date()));
         },
@@ -2960,6 +3001,7 @@ const Informes = (() => {
       const ts = RevisionPrecios.marcarOk(btn.dataset.id);
       const row = (state.data || []).find(r => r.id === btn.dataset.id);
       if (row) { row.precio_revisado_en = ts; row.precio_confirmado = ts; }
+      marcarRevisado(btn.dataset.id);
       rerenderPreciosEtiquetas();
     }));
     ge('inf-chk-sin-grupo')?.addEventListener('change', e => {
