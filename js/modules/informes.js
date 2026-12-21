@@ -10,7 +10,7 @@ import Buscador from './buscador_productos.js?v=4';
 import Familia from './familia.js';
 import RevisionPrecios from './revision_precios_import.js?v=1';
 import TablaFiltros from './tabla_filtros.js?v=1';
-import PreciosRef from './precios_referencia.js?v=1';
+import PreciosRef from './precios_referencia.js?v=2';
 // Unica via de impresion de etiquetas (marca "ultima impresion"): la usa "Bajas de Precio".
 import Etiquetas from './etiquetas.js';
 import CodigosProveedor from './codigos_proveedor.js';
@@ -2280,6 +2280,8 @@ const Informes = (() => {
       num('precio', 'Precio actual', r => Number(r.precio_venta || 0), v => fmtPeso(v)),
       num('disco', 'Precio Disco', r => refs[r.id]?.precio ?? null, v => fmtPeso(v)),
       num('vs_disco', 'vs Disco', r => PreciosRef.diferencia(refs[r.id], r.precio_venta), v => `${v > 0 ? '+' : ''}${v.toFixed(0)}%`),
+      num('zona', 'Típico zona', r => refs[r.id]?.zona?.precio ?? null, v => fmtPeso(v)),
+      num('vs_zona', 'vs Zona', r => PreciosRef.diferenciaZona(refs[r.id], r.precio_venta), v => `${v > 0 ? '+' : ''}${v.toFixed(0)}%`),
       fecha('modif', 'Última modif. precio', 'ultima_modificacion_precio'),
       fecha('confirmado', 'Precio confirmado', 'precio_confirmado'),
       { ...num('dias', 'Días sin modificar', r => daysSince(r.ultima_modificacion_precio), v => `${v}d`),
@@ -2343,7 +2345,7 @@ const Informes = (() => {
           <button id="inf-btn-excel" class="btn btn-sm inf-btn-excel">↓ Excel</button>
           <button id="inf-btn-excel-todos" class="btn btn-sm" title="Descarga todos los productos activos, sin los filtros de arriba">↓ Excel (todos)</button>
           <button id="inf-btn-csv"   class="btn btn-sm">↓ CSV</button>
-          ${window.ADMIN_MODE ? '<button id="inf-btn-disco" class="btn btn-sm" title="Trae el precio de Disco Tortuguitas de los productos que se ven en la tabla">Comparar con Disco</button>' : ''}
+          ${window.ADMIN_MODE ? '<button id="inf-btn-disco" class="btn btn-sm" title="Trae el precio de Disco Tortuguitas y el típico de zona norte de los productos que se ven en la tabla">Comparar precios</button>' : ''}
           ${editable ? '<button id="inf-btn-revision-excel" class="btn btn-sm" title="Subir el Excel con la columna Nuevo precio completa (número = cambia el precio, ok = precio revisado)">↑ Revisión por Excel</button>' : ''}
         </div>
       </div>
@@ -2369,7 +2371,7 @@ const Informes = (() => {
               ${verCostos ? peTh('costo') + peTh('margen') : ''}
               ${peTh('compra')}${peTh('costo_cambio')}${peTh('tocado')}
               ${peTh('precio')}
-              ${conRef ? peTh('disco') + peTh('vs_disco') : ''}
+              ${conRef ? peTh('disco') + peTh('vs_disco') + peTh('zona') + peTh('vs_zona') : ''}
               ${editable ? '<th class="num">Nuevo precio</th>' : ''}
               ${peTh('modif')}${peTh('confirmado', ' title="La fecha más nueva entre el último cambio de precio y la última vez que le diste el OK"')}${editable ? '<th></th>' : ''}${peTh('dias')}
               ${peTh('impresion')}${peTh('etiqueta')}
@@ -2417,16 +2419,23 @@ const Informes = (() => {
             </tbody>
           </table>
         </div>
+        ${conRef ? '<div style="font-size:11px;color:#8090a0;margin-top:4px">Precios de referencia: Precios Claros (SEPA), Secretaría de Comercio, CC BY 4.0, y web de Disco. Precios de lista, sin promociones.</div>' : ''}
       `}
     `;
   }
 
+  // Color y texto de una diferencia porcentual contra un precio de referencia.
+  const celdaDif = (clase, dif) => `<td class="num ${clase} ${dif > 10 ? 'text-danger' : dif < -10 ? 'text-warning' : ''}">${dif === null ? '—' : `${dif > 0 ? '+' : ''}${dif.toFixed(0)}%`}</td>`;
+
   function celdasDisco(r) {
     const ref = refDe(r);
-    if (!ref) return '<td class="num">—</td><td class="num">—</td>';
-    const dias = daysSince(ref.fecha);
+    if (!ref) return '<td class="num">—</td>'.repeat(4);
+    const fechaDato = ref.fechaDato || ref.fecha.slice(0, 10);
+    const dias = daysSince(fechaDato);
     const nota = ref.estado === 'ok' ? '' : PreciosRef.ESTADOS[ref.estado];
-    const detalle = [ref.nombre, `Consultado el ${fmtFechaCorta(ref.fecha.slice(0, 10))}`].filter(Boolean).join(' · ');
+    const detalle = [ref.nombre, `${ref.fuente === 'sepa' ? 'Precios Claros' : 'Web de Disco'} del ${fmtFechaCorta(fechaDato)}`].filter(Boolean).join(' · ');
+    const z = ref.zona;
+    const detalleZona = z ? `${z.cadenas} cadena(s), de ${fmtPeso(z.min)} a ${fmtPeso(z.max)} · Precios Claros del ${fmtFechaCorta(z.fecha)}` : '';
     const link = /^https:\/\/www\.disco\.com\.ar\//.test(ref.link || '') ? ref.link : '';
     const precio = ref.precio > 0 ? fmtPeso(ref.precio) : '—';
     const dif = PreciosRef.diferencia(ref, r.precio_venta);
@@ -2434,7 +2443,10 @@ const Informes = (() => {
         ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${precio}</a>` : precio}
         ${nota ? `<div style="font-size:11px;color:#8090a0">${esc(nota)}</div>` : ''}
         ${dias > 7 ? `<div class="text-warning" style="font-size:11px">hace ${dias}d</div>` : ''}</td>
-      <td class="num inf-pe-vsdisco ${dif > 10 ? 'text-danger' : dif < -10 ? 'text-warning' : ''}">${dif === null ? '—' : `${dif > 0 ? '+' : ''}${dif.toFixed(0)}%`}</td>`;
+      ${celdaDif('inf-pe-vsdisco', dif)}
+      <td class="num inf-pe-zona" title="${esc(detalleZona)}">${z ? fmtPeso(z.precio) : '—'}
+        ${z ? `<div style="font-size:11px;color:#8090a0">${z.cadenas} cadena${z.cadenas === 1 ? '' : 's'}</div>` : ''}</td>
+      ${celdaDif('inf-pe-vszona', PreciosRef.diferenciaZona(ref, r.precio_venta))}`;
   }
 
   async function compararConDisco() {
@@ -2444,7 +2456,13 @@ const Informes = (() => {
     boton().disabled = true;
     boton().textContent = 'Conectando…';
     try {
-      if (!await PreciosRef.disponible()) {
+      const programa = await PreciosRef.estado();
+      if (programa?.sepa === 'preparando') {
+        alert('El buscador todavía está bajando Precios Claros. Tarda unos minutos la primera vez: mirá la ventana negra y volvé a apretar el botón cuando diga "listo".');
+        return;
+      }
+      if (programa?.sepa === 'sin_datos' && !confirm('No se pudo bajar Precios Claros. ¿Buscar solo en la web de Disco?')) return;
+      if (!programa) {
         alert('El buscador de precios no está abierto.\n\nAbrí "Iniciar precios.bat" (carpeta precios_referencia del sistema) en esta compu y volvé a apretar el botón.\n\nSi el navegador pregunta si permitís acceder a otras apps de este equipo, elegí Permitir.');
         return;
       }
@@ -3404,12 +3422,16 @@ const Informes = (() => {
       });
       // Al final, para no correr las columnas que ya existían.
       if (hayPreciosRef(rows)) {
-        headers.push('Precio Disco', 'Mi precio vs Disco %', 'Estado Disco', 'Consultado el', 'Link Disco');
+        headers.push('Precio Disco', 'Mi precio vs Disco %', 'Estado Disco', 'Consultado el', 'Link Disco',
+          'Precio típico zona norte', 'Mi precio vs zona %', 'Cadenas', 'Fuente Disco');
         rows.forEach((r, i) => {
           const ref = refDe(r);
           const dif = PreciosRef.diferencia(ref, r.precio_venta);
           data[i].push(ref?.precio ?? '', dif === null ? '' : Math.round(dif * 10) / 10,
             ref ? PreciosRef.ESTADOS[ref.estado] : '', ref ? ref.fecha.slice(0, 10) : '', ref?.link || '');
+          const difZona = PreciosRef.diferenciaZona(ref, r.precio_venta);
+          data[i].push(ref?.zona?.precio ?? '', difZona === null ? '' : Math.round(difZona * 10) / 10,
+            ref?.zona?.cadenas ?? '', ref?.precio ? (ref.fuente === 'sepa' ? 'Precios Claros' : 'Web de Disco') : '');
         });
       }
       return { title, periodo, headers, data };

@@ -1,9 +1,12 @@
 """
 Buscador de precios de referencia para Kalulu (Informes -> Precios y Etiquetas).
 
+La fuente principal es Precios Claros (sepa.py). La web de Disco solo se consulta para los
+productos que Disco Tortuguitas no publica ahí.
+
 Corre en la compu de administración y escucha SOLO en 127.0.0.1. Existe porque el navegador no
 puede leer la web de Disco desde otra página (Disco no manda cabeceras CORS). Solo recibe códigos
-de barras y devuelve precios de Disco: no lee ni toca la base de Kalulu.
+de barras y devuelve precios: no lee ni toca la base de Kalulu.
 
     python precios_referencia/servidor.py        (o doble clic en "Iniciar precios.bat")
 
@@ -18,6 +21,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import sepa
 
 PUERTO = 7789
 DISCO = 'https://www.disco.com.ar'
@@ -90,29 +95,34 @@ class Rechazado(Exception):
     pass
 
 
+def resolver(codigos):
+    """Disco según Precios Claros y, si no está, según su web. Suma el precio típico de la zona."""
+    oficial = sepa.buscar(codigos)
+    zona = oficial and dict(oficial['zona'], fecha=oficial['fecha'])
+    if oficial and oficial['disco']:
+        return {'codigo': oficial['codigo'], 'nombre': oficial['nombre'], 'link': '', 'estado': 'ok',
+                'precio': oficial['disco'], 'fuente': 'sepa', 'fechaDato': oficial['fecha'], 'zona': zona}
+    clave = ';'.join(codigos)
+    guardado = _cache.get(clave)
+    if not guardado or time.time() - guardado[0] > VIGENCIA:
+        try:
+            guardado = (time.time(), cotizar(codigos))
+            _cache[clave] = guardado
+        except Exception as e:  # una falla puntual no corta el resto ni queda guardada
+            if isinstance(e, urllib.error.HTTPError) and e.code in (403, 429):
+                raise Rechazado(e.code)     # Disco está rechazando: no insistir
+            print('  error con %s: %s' % (clave, e))
+            return {'estado': 'error', 'precio': None, 'zona': zona}
+    return dict(guardado[1], fuente='web', zona=zona)
+
+
 def consultar(productos):
     """[{id, codigos:[...]}] -> {id: resultado}"""
     respuesta = {}
     for p in productos[:50]:
         codigos = [c for c in map(str, p.get('codigos', [])) if re.fullmatch(r'\d{6,14}', c)][:5]
-        clave = ';'.join(codigos)
         with _turno:
-            guardado = _cache.get(clave)
-            if not guardado or time.time() - guardado[0] > VIGENCIA:
-                try:
-                    guardado = (time.time(), cotizar(codigos))
-                    _cache[clave] = guardado
-                except urllib.error.HTTPError as e:
-                    if e.code in (403, 429):    # Disco está rechazando: no insistir
-                        raise Rechazado(e.code)
-                    print('  error con %s: %s' % (clave, e))
-                    respuesta[str(p.get('id'))] = {'estado': 'error', 'precio': None}
-                    continue
-                except Exception as e:  # una falla puntual no corta el resto ni queda guardada
-                    print('  error con %s: %s' % (clave, e))
-                    respuesta[str(p.get('id'))] = {'estado': 'error', 'precio': None}
-                    continue
-        respuesta[str(p.get('id'))] = guardado[1]
+            respuesta[str(p.get('id'))] = resolver(codigos)
     return respuesta
 
 
@@ -141,7 +151,8 @@ class Pedidos(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._permitido() or self.path != '/estado':
             return self._responder(403)
-        self._responder(200, {'ok': True})
+        sepa.revisar()
+        self._responder(200, dict(sepa.estado(), ok=True))
 
     def do_POST(self):
         tipo = self.headers.get('Content-Type', '')
@@ -166,6 +177,7 @@ def main():
         servidor = ThreadingHTTPServer(('127.0.0.1', PUERTO), Pedidos)
     except OSError:
         sys.exit('El buscador de precios ya está abierto (puerto %d ocupado).' % PUERTO)
+    sepa.iniciar()
     print('Buscador de precios de Kalulu listo. Dejá esta ventana abierta mientras comparás.')
     print('Para cerrarlo, cerrá la ventana.')
     try:
