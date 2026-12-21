@@ -1,5 +1,7 @@
 /**
- * precios_referencia.js — Precios de Disco para comparar en Informes → Precios y Etiquetas.
+ * precios_referencia.js — Precios de referencia (Disco Tortuguitas y típico de zona norte) para
+ * comparar en Informes → Precios y Etiquetas. Fuente principal: Precios Claros (SEPA, CC BY 4.0);
+ * la web de Disco completa lo que Disco no publica ahí.
  *
  * El navegador no puede consultar Disco directo: se lo pide al programa local
  * precios_referencia/servidor.py (127.0.0.1:7789).
@@ -18,8 +20,12 @@ const SGA_PreciosReferencia = (() => {
     try { return JSON.parse(localStorage.getItem(CLAVE)) || {}; } catch { return {}; }
   }
 
-  async function disponible() {
-    try { return (await fetch(`${URL_LOCAL}/estado`)).ok; } catch { return false; }
+  /** Estado del programa local ({ sepa, fecha }), o null si no está abierto. */
+  async function estado() {
+    try {
+      const r = await fetch(`${URL_LOCAL}/estado`);
+      return r.ok ? await r.json() : null;
+    } catch { return null; }
   }
 
   /**
@@ -41,6 +47,7 @@ const SGA_PreciosReferencia = (() => {
       const fecha = new Date().toISOString();
       Object.entries(resultados).forEach(([id, res]) => {
         if (res.estado !== 'error') guardado[id] = { ...res, fecha };   // una falla no pisa lo anterior
+        else if (res.zona) guardado[id] = { estado: 'no_encontrado', precio: null, fecha, ...guardado[id], zona: res.zona };
       });
       localStorage.setItem(CLAVE, JSON.stringify(guardado));
       alAvanzar?.(Math.min(i + LOTE, filas.length), filas.length);
@@ -55,7 +62,13 @@ const SGA_PreciosReferencia = (() => {
     return (miPrecio / ref.precio - 1) * 100;
   }
 
-  return { leer, disponible, consultar, diferencia, ESTADOS };
+  /** % de mi precio sobre el típico de la zona; null si no hay dato. */
+  function diferenciaZona(ref, miPrecio) {
+    const precio = ref?.zona?.precio;
+    return precio > 0 && miPrecio > 0 ? (miPrecio / precio - 1) * 100 : null;
+  }
+
+  return { leer, estado, consultar, diferencia, diferenciaZona, ESTADOS };
 })();
 
 export default SGA_PreciosReferencia;

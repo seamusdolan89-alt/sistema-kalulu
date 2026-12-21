@@ -11,6 +11,7 @@ import io
 import os
 import sys
 import threading
+import zipfile
 import urllib.error
 import urllib.request
 
@@ -22,6 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "precios_
 import openpyxl
 from playwright.sync_api import sync_playwright
 
+import sepa
 import servidor
 from helpers import block_firebase, enable_dev_mode, login_via_seed
 from test_informes_precios_revision import SEED_JS
@@ -44,7 +46,31 @@ def disco_falso(ruta, datos=None):
     return {"items": [{"sellingPrice": precio * 100, "availability": "available" if hay else "withoutStock"}]}
 
 
+def zip_sepa():
+    """Archivo de Precios Claros en miniatura, con la misma forma que el oficial."""
+    def interno(comercio, sucursales, productos):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("sucursales.csv", "id_bandera|id_sucursal|sucursales_codigo_postal\n" + sucursales)
+            z.writestr("productos.csv", "id_producto|id_bandera|id_sucursal|productos_ean|productos_descripcion|productos_precio_lista\n" + productos)
+        return b.getvalue()
+    salida = io.BytesIO()
+    with zipfile.ZipFile(salida, "w") as z:
+        # Disco Tortuguitas publica el 0004; la otra cadena tiene dos sucursales y una fuera de zona.
+        z.writestr("x/sepa_comercio-sepa-9_2026-12-20_a.zip", interno(9, "2|61|1667\n",
+                   "7790000000004|2|61|1|Producto cuatro|800.00\n"))
+        z.writestr("x/sepa_comercio-sepa-7_2026-12-20_a.zip", interno(7, "1|1|1640\n1|2|1646\n1|3|5000\n",
+                   "7790000000004|1|1|1|x|1000\n7790000000004|1|2|1|x|1400\n7790000000004|1|3|1|x|9999\n"
+                   "7790000000001|1|1|1|x|1500\n\nÚltima actualización: 2026-12-20\n"))
+    return salida
+
+
 def main():
+    indice = sepa.indexar(zip_sepa())
+    assert indice["fecha"] == "2026-12-20", indice
+    assert indice["productos"]["7790000000004"] == [800.0, "Producto cuatro", 1000.0, 2, 800.0, 1200.0], indice
+    sepa._estado.update(indice=indice, revisado=float("inf"))     # sin bajar nada
+
     servidor.pedir_disco = disco_falso
     local = servidor.ThreadingHTTPServer(("127.0.0.1", servidor.PUERTO), servidor.Pedidos)
     threading.Thread(target=local.serve_forever, daemon=True).start()
@@ -70,7 +96,7 @@ def main():
         ids = page.evaluate(SEED_JS)
         page.evaluate("""(ids) => {
           const db = window.SGA_DB;
-          [['A', '7790000000001', 1200], ['B', '7790000000002', 150], ['C', '7790000000003', 500]].forEach(([k, cod, precio]) => {
+          [['A', '7790000000001', 1200], ['B', '7790000000002', 150], ['C', '7790000000003', 500], ['F1', '7790000000004', 900]].forEach(([k, cod, precio]) => {
             db.run('DELETE FROM codigos_barras WHERE producto_id=?', [ids[k]]);
             db.run('INSERT INTO codigos_barras (id, producto_id, codigo, es_principal) VALUES (?,?,?,1)', ['cb-ref-' + k, ids[k], cod]);
             db.run('UPDATE productos SET precio_venta=? WHERE id=?', [precio, ids[k]]);
@@ -97,6 +123,12 @@ def main():
         assert "1.000" in a[0] and a[1] == "+20%", a
         assert "otra tienda" in b[0] and b[1] == "-25%", b
         assert "Sin stock" in c[0] and c[1] == "—", c
+        # A: Disco sale de la web (no publica en Precios Claros) y el típico de Precios Claros.
+        assert page.locator(f"tr[data-pid='{ids['A']}'] .inf-pe-vszona").inner_text().strip() == "-20%"
+        # F1: está en Precios Claros, no hace falta la web.
+        d = celdas("F1")
+        assert "800" in d[0] and d[1] in ("+12%", "+13%"), d
+        assert page.locator(f"tr[data-pid='{ids['F1']}'] .inf-pe-vszona").inner_text().strip() == "-10%"
         assert "No encontrado" in " ".join(page.locator(".inf-pe-disco").all_inner_texts())
 
         with page.expect_download() as descarga:
