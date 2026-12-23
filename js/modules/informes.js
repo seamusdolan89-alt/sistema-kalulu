@@ -24,6 +24,7 @@ const Informes = (() => {
     { id: 'ventas_producto',    label: 'Ventas por Producto' },
     { id: 'analitica_producto', label: 'Análisis de Productos' },
     { id: 'ventas_transaccion', label: 'Ventas por Transacción' },
+    { id: 'ventas_lineas',      label: 'Ventas por línea de ticket' },
     { id: 'quiebres_stock',     label: 'Quiebres de Stock' },
     { id: 'control_stock',      label: 'Controles de Stock' },
     { id: 'ventas_vendedor',    label: 'Ventas por Vendedor' },
@@ -187,6 +188,91 @@ const Informes = (() => {
       GROUP BY p.id
       ORDER BY venta_total DESC
     `, [sid, desde, hasta, sid]);
+  }
+
+  // ── REPORT: Ventas por línea de ticket (23/12/2026) ───────────────────────────
+  // Una fila por producto vendido en cada ticket: para ver qué se lleva junto (análisis de canasta:
+  // complementarios, reposición, promociones). El N° de venta es el mismo '#' + últimos 6 del id de
+  // "Ventas por Transacción", así se pueden cruzar los dos Excel.
+  const LIMITE_FILAS_PANTALLA = 500;
+
+  function queryVentasLineas() {
+    const desde = toUTC(state.desde);
+    const hasta = toUTC(addOneDay(state.hasta));
+    const sid   = state.sucursalId;
+    return window.SGA_DB.query(`
+      SELECT
+        v.id AS venta_id,
+        v.fecha,
+        COALESCE(u.nombre, 'Sistema') AS vendedor,
+        COALESCE(c.nombre || ' ' || c.apellido, '') AS cliente,
+        COALESCE((SELECT codigo FROM codigos_barras
+                  WHERE producto_id = p.id AND es_principal = 1 LIMIT 1), '') AS codigo,
+        COALESCE(p.nombre, '(producto eliminado)') AS producto,
+        COALESCE(cat.nombre, '') AS categoria,
+        vi.cantidad,
+        vi.precio_unitario,
+        COALESCE(vi.descuento_item, 0) AS descuento_item,
+        vi.subtotal,
+        vi.costo_unitario
+      FROM venta_items vi
+      JOIN ventas v ON vi.venta_id = v.id
+      LEFT JOIN productos p ON vi.producto_id = p.id
+      LEFT JOIN categorias cat ON p.categoria_id = cat.id
+      LEFT JOIN usuarios u ON v.usuario_id = u.id
+      LEFT JOIN clientes c ON v.cliente_id = c.id
+      WHERE v.estado = 'completada'
+        AND v.sucursal_id = ?
+        AND v.fecha >= ? AND v.fecha < ?
+      ORDER BY v.fecha DESC, v.id, vi.rowid
+    `, [sid, desde, hasta]);
+  }
+
+  function renderVentasLineas(rows) {
+    const tickets = new Set(rows.map(r => r.venta_id));
+    const porTicket = new Map();
+    rows.forEach(r => porTicket.set(r.venta_id, (porTicket.get(r.venta_id) || 0) + 1));
+    const de1 = [...porTicket.values()].filter(n => n === 1).length;
+    const total = rows.reduce((s, r) => s + (r.subtotal || 0), 0);
+    const visibles = rows.slice(0, LIMITE_FILAS_PANTALLA);
+    return `
+      ${reportHeader('Ventas por línea de ticket')}
+      <div class="inf-kpi-row">
+        <div class="inf-kpi"><div class="inf-kpi-label">Tickets</div><div class="inf-kpi-value">${fmtNum(tickets.size)}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">Líneas (productos vendidos)</div><div class="inf-kpi-value">${fmtNum(rows.length)}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">Productos por ticket</div><div class="inf-kpi-value">${tickets.size ? fmtNum(rows.length / tickets.size, 2) : '—'}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">Tickets de un solo producto</div><div class="inf-kpi-value">${tickets.size ? Math.round(de1 * 100 / tickets.size) + '%' : '—'}</div></div>
+        <div class="inf-kpi highlight"><div class="inf-kpi-label">Total de líneas</div><div class="inf-kpi-value">${fmtPeso(total)}</div></div>
+      </div>
+      ${rows.length === 0 ? `<div class="inf-empty">No hay ventas en el período seleccionado.</div>` : `
+        ${rows.length > LIMITE_FILAS_PANTALLA ? `<div class="inf-q-aviso">Se muestran las primeras ${LIMITE_FILAS_PANTALLA} de ${fmtNum(rows.length)} líneas. El Excel/CSV trae todas.</div>` : ''}
+        <div class="inf-table-wrap">
+          <table class="inf-table">
+            <thead><tr>
+              <th>N° Venta</th><th>Fecha</th><th>Hora</th><th>Vendedor</th><th>Código</th><th>Producto</th><th>Categoría</th>
+              <th class="num">Cant.</th><th class="num">Precio unit.</th><th class="num">Subtotal</th>
+            </tr></thead>
+            <tbody>
+              ${visibles.map(r => {
+                const f = new Date(r.fecha);
+                return `<tr>
+                  <td class="mono">#${esc(r.venta_id.slice(-6))}</td>
+                  <td>${f.toLocaleDateString('es-AR')}</td>
+                  <td>${f.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</td>
+                  <td>${esc(r.vendedor)}</td>
+                  <td class="mono">${esc(r.codigo)}</td>
+                  <td>${esc(r.producto)}</td>
+                  <td>${esc(r.categoria)}</td>
+                  <td class="num">${fmtNum(r.cantidad, Number.isInteger(r.cantidad) ? 0 : 3)}</td>
+                  <td class="num">${fmtPeso(r.precio_unitario)}</td>
+                  <td class="num bold">${fmtPeso(r.subtotal)}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `}
+    `;
   }
 
   function queryVentasTransaccion() {
@@ -1212,6 +1298,10 @@ const Informes = (() => {
           case 'ventas_transaccion':
             state.data = queryVentasTransaccion();
             resultsEl.innerHTML = renderVentasTransaccion(state.data);
+            break;
+          case 'ventas_lineas':
+            state.data = queryVentasLineas();
+            resultsEl.innerHTML = renderVentasLineas(state.data);
             break;
           case 'quiebres_stock':
             state.data = queryQuiebresStock();
@@ -3418,6 +3508,18 @@ const Informes = (() => {
     }
     if (rep === 'control_stock') {
       return { title, periodo, ...ControlStockInforme.filasExcel(rows) };
+    }
+    if (rep === 'ventas_lineas') {
+      const headers = ['N° Venta','Fecha','Hora','Vendedor','Cliente','Código','Producto','Categoría',
+                       'Cantidad','Precio unitario','Descuento ítem','Subtotal','Costo unitario'];
+      const data = rows.map(r => {
+        const f = new Date(r.fecha);
+        return ['#' + r.venta_id.slice(-6), f.toLocaleDateString('es-AR'),
+          f.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+          r.vendedor, r.cliente ? r.cliente.trim() : 'Consumidor final', r.codigo, r.producto, r.categoria,
+          r.cantidad, r.precio_unitario, r.descuento_item, r.subtotal, r.costo_unitario];
+      });
+      return { title, periodo, headers, data };
     }
     if (rep === 'ventas_transaccion') {
       const headers = ['N° Venta','Fecha','Hora','Vendedor','Subtotal','Descuento','Total','Forma de pago','Cliente'];
