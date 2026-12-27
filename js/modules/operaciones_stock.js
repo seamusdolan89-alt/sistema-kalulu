@@ -8,6 +8,8 @@ import Familia from './familia.js';
 // Import estatico por la misma razon que Familia (ver arriba). El wizard trae su
 // propia capa de datos (cuenta_corriente_proveedores.js) cuando la necesita.
 import NotaCreditoWizard from './nota_credito_wizard.js';
+// Comparar con Disco / zona desde el Detalle de compra (solo Admin-POS). Import estatico con ?v=N.
+import PreciosRef from './precios_referencia.js?v=2';
 
 const OperacionesStock = (() => {
 
@@ -831,6 +833,8 @@ const OperacionesStock = (() => {
                               title="Precio de venta — editable"
                               style="width:98px;padding:6px 7px;border:1.5px solid #90b8f0;border-radius:4px;text-align:right;font-size:14.5px;background:#f0f6ff;transition:background .15s,border-color .15s">
                        <span class="ops-precio-saved" data-idx="${idx}" style="display:none;color:#2e7d32;font-weight:700;margin-left:5px;font-size:14.5px" title="Guardado">✓</span>
+                       <button type="button" class="ops-comparar-btn" data-idx="${idx}" title="Comparar con Disco y con el típico de la zona"
+                               style="margin-left:5px;padding:4px 7px;border:1px solid #90b8f0;border-radius:4px;background:#fff;color:#1565c0;font-size:12px;font-weight:600;cursor:pointer">Comparar</button>
                      </td>
                      ${!facturaA ? `
                      <td style="padding:6px 10px;text-align:right">
@@ -1011,6 +1015,102 @@ const OperacionesStock = (() => {
           guardarPrecio(inp, { onSettled: () => { if (next) next.focus(); } });
         });
       });
+
+      // ── Comparar con precios de referencia (Disco / media de zona) ───────────
+      // Cartel flotante sobre la celda Precio Neto. Una sola cifra a la vez:
+      // ←/→ (o la flechita) cambia Disco ↔ Media, ↑ muestra la variación %, ↓ vuelve al precio.
+      let cartel = null;
+      const cerrarCartel = () => {
+        if (!cartel) return;
+        document.removeEventListener('keydown', cartel.onKey, true);
+        window.removeEventListener('scroll', cartel.onScroll, true);
+        cartel.el.remove();
+        cartel = null;
+      };
+      const pintarCartel = () => {
+        const c = cartel; if (!c) return;
+        const fmtP = n => fmt$(n);
+        let etiqueta, valor, color = '#1a2e4a';
+        if (c.mensaje) { etiqueta = ''; valor = c.mensaje; }
+        else {
+          const v = c.vistas[c.i], pct = c.sub === 'var';
+          const miPrecio = c.miPrecio();
+          if (v === 'disco') {
+            if (pct) { const d = PreciosRef.diferencia(c.ref, miPrecio); etiqueta = 'VarD'; valor = d == null ? '—' : (d > 0 ? '+' : '') + d.toFixed(1).replace('.', ',') + '%'; color = d == null ? '#8090a0' : d > 0 ? '#c62828' : '#2e7d32'; }
+            else { etiqueta = 'Disco'; valor = fmtP(c.ref.precio); }
+          } else {
+            if (pct) { const d = PreciosRef.diferenciaZona(c.ref, miPrecio); etiqueta = 'VarM'; valor = d == null ? '—' : (d > 0 ? '+' : '') + d.toFixed(1).replace('.', ',') + '%'; color = d == null ? '#8090a0' : d > 0 ? '#c62828' : '#2e7d32'; }
+            else { etiqueta = 'Media'; valor = fmtP(c.ref.zona.precio); }
+          }
+        }
+        const dosVistas = !c.mensaje && c.vistas.length > 1;
+        c.el.innerHTML = `
+          <button type="button" class="ops-cartel-x" aria-label="Cerrar" style="position:absolute;top:-9px;right:-9px;width:20px;height:20px;border-radius:50%;border:1px solid #90a4c0;background:#fff;color:#445566;font-size:12px;line-height:16px;cursor:pointer;padding:0">×</button>
+          ${dosVistas ? `<div style="display:flex;justify-content:center;align-items:center;gap:5px;margin-bottom:3px">
+            <span class="ops-cartel-dot" style="width:7px;height:7px;border-radius:50%;border:1.5px solid #1565c0;background:${c.i === 0 ? '#1565c0' : 'transparent'}"></span>
+            <span class="ops-cartel-dot" style="width:7px;height:7px;border-radius:50%;border:1.5px solid #1565c0;background:${c.i === 1 ? '#1565c0' : 'transparent'}"></span>
+          </div>` : ''}
+          <div style="display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap">
+            ${etiqueta ? `<span class="ops-cartel-etiqueta" style="color:#607080;font-weight:600">${etiqueta}:</span>` : ''}
+            <span class="ops-cartel-valor" style="font-weight:800;color:${color}">${esc(valor)}</span>
+            ${dosVistas ? `<button type="button" class="ops-cartel-sig" aria-label="Ver el otro dato" style="border:none;background:none;color:#1565c0;font-size:16px;cursor:pointer;padding:0 2px">${c.i === 0 ? '›' : '‹'}</button>` : ''}
+          </div>`;
+        c.el.querySelector('.ops-cartel-x').addEventListener('click', cerrarCartel);
+        c.el.querySelector('.ops-cartel-sig')?.addEventListener('click', () => { c.i = (c.i + 1) % c.vistas.length; pintarCartel(); });
+      };
+      const abrirCartel = (idx, datos) => {
+        cerrarCartel();
+        const celda = body.querySelector(`.ops-precioneto-cell[data-idx="${idx}"]`);
+        if (!celda) return;
+        const r = celda.getBoundingClientRect();
+        const el = document.createElement('div');
+        el.className = 'ops-cartel-comparar';
+        el.style.cssText = `position:fixed;z-index:100000;min-width:${Math.max(r.width, 130)}px;box-sizing:border-box;padding:6px 14px;background:#fff;border:2px solid #1565c0;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:14.5px;text-align:center;left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;transform:translate(-50%,-50%)`;
+        document.body.appendChild(el);
+        const inp = body.querySelector(`.ops-precio-input[data-idx="${idx}"]`);
+        cartel = { el, i: 0, sub: 'precio', mensaje: null, vistas: [], ref: null, ...datos,
+                   miPrecio: () => parseFloat(inp?.value) || 0 };
+        cartel.onKey = e => {
+          const c = cartel; if (!c) return;
+          const k = e.key;
+          if (!['Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k)) return;
+          e.preventDefault(); e.stopPropagation();
+          if (k === 'Escape') { cerrarCartel(); return; }
+          if (c.mensaje) return;
+          if (k === 'ArrowRight' || k === 'ArrowLeft') { if (c.vistas.length > 1) { c.i = (c.i + 1) % c.vistas.length; pintarCartel(); } }
+          else if (k === 'ArrowUp') { c.sub = 'var'; pintarCartel(); }
+          else { c.sub = 'precio'; pintarCartel(); }
+        };
+        cartel.onScroll = e => { if (!cartel.el.contains(e.target)) cerrarCartel(); };
+        document.addEventListener('keydown', cartel.onKey, true);
+        window.addEventListener('scroll', cartel.onScroll, true);
+        pintarCartel();
+      };
+      body.querySelectorAll('.ops-comparar-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const idx = parseInt(btn.dataset.idx);
+          const item = compra.items[idx];
+          abrirCartel(idx, { mensaje: 'Consultando…' });
+          const mio = cartel;
+          const codigos = db().query(`SELECT codigo FROM codigos_barras WHERE producto_id = ?`, [item.producto_id]).map(r => r.codigo);
+          const falla = txt => { if (cartel === mio) { cartel.mensaje = txt; pintarCartel(); } };
+          if (!codigos.length) return falla('Sin código de barras');
+          if (!(await PreciosRef.estado())) return falla('Abrí "Precios Kalulu" para comparar');
+          try { await PreciosRef.consultar([{ id: item.producto_id, todos_codigos: codigos.join(';') }]); }
+          catch (err) { return falla(err.message || 'No se pudo consultar'); }
+          if (cartel !== mio) return;   // lo cerraron mientras consultaba
+          const ref = PreciosRef.leer()[item.producto_id];
+          const vistas = [];
+          if (ref && ['ok', 'otra_tienda'].includes(ref.estado) && ref.precio > 0) vistas.push('disco');
+          if (ref?.zona?.precio > 0) vistas.push('media');
+          if (!vistas.length) return falla(ref?.estado === 'sin_stock' ? 'Disco sin stock' : 'Sin datos');
+          cartel.mensaje = null; cartel.vistas = vistas; cartel.ref = ref; cartel.i = 0; cartel.sub = 'precio';
+          pintarCartel();
+        });
+      });
+      // Si se cierra el Detalle (X, clic afuera) el cartel no queda colgado.
+      ge('ops-detalle-close')?.addEventListener('click', cerrarCartel);
+      ge('ops-detalle-overlay')?.addEventListener('click', e => { if (e.target === ge('ops-detalle-overlay')) cerrarCartel(); });
 
       // IVA Venta (solo cuando NO es Factura A, ver arriba): recalcula Precio
       // Neto/Markup de esa fila y lo deja guardado en productos.iva -- a
