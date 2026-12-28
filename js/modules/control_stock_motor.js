@@ -260,6 +260,44 @@ const SGA_ControlStock = (() => {
     ).length > 0;
   }
 
+  const ETIQUETA_AJUSTE = {
+    ajuste_conteo: 'Control de stock', ajuste_positivo: 'Ajuste (entrada)', ajuste_negativo: 'Ajuste (salida)',
+    ajuste_aprobado: 'Ajuste aprobado', ajuste_correccion: 'Corrección', rotura: 'Rotura',
+    vencimiento: 'Vencimiento', consumo_interno: 'Consumo interno',
+  };
+
+  /** Los ajustes posteriores al conteo que obligan a recontar (los mismos que mira necesitaReconteo). */
+  function ajustesPosteriores(it) {
+    if (!it) return [];
+    const marcas = AJUSTES_QUE_OBLIGAN_A_RECONTAR.map(() => '?').join(',');
+    return db().query(
+      `SELECT m.id, m.fecha, m.tipo, m.delta, m.motivo, COALESCE(u.nombre, '') AS usuario
+       FROM stock_movimientos m LEFT JOIN usuarios u ON u.id = m.usuario_id
+       WHERE m.producto_id = ? AND m.sucursal_id = ? AND m.fecha > ? AND m.tipo IN (${marcas}) AND m.id != ?
+       ORDER BY m.fecha`,
+      [it.producto_id, it.sucursal_id, it.fecha_conteo, ...AJUSTES_QUE_OBLIGAN_A_RECONTAR, 'control:' + it.id]
+    ).map(m => ({ ...m, etiqueta: ETIQUETA_AJUSTE[m.tipo] || m.tipo }));
+  }
+
+  /** Ids de los productos con un conteo pendiente que hay que repetir (hubo otro ajuste después). */
+  function paraRecontar(sucursalId) {
+    return new Set(pendientes(sucursalId)
+      .filter(i => i.delta !== 0 && necesitaReconteo(i))
+      .map(i => i.producto_id));
+  }
+
+  /**
+   * Repite el conteo de una línea pendiente ahí mismo, contra el stock de ahora. Reemplaza la línea
+   * (mismo id, misma tanda): lo viejo no se aprueba nunca.
+   */
+  function recontarAhora({ itemId, contado, usuarioId }) {
+    const it = item(itemId);
+    if (!it || it.estado !== 'pendiente') throw new Error('Esa línea ya no está pendiente');
+    return registrarConteo({
+      tandaId: it.tanda_id, productoId: it.producto_id, sucursalId: it.sucursal_id, usuarioId, contado,
+    });
+  }
+
   /**
    * Aprueba líneas pendientes (una o muchas). Las que no se pueden aprobar quedan como están y se
    * devuelven en `omitidos` con el motivo: 'no_pendiente' | 'recontar'.
@@ -318,7 +356,7 @@ const SGA_ControlStock = (() => {
 
   /**
    * Qué conviene contar primero. Map producto -> { nivel (menor = antes), motivo, vendidos, ultimo }.
-   *   1 stock negativo · 2 queda poco y se vende (faltante probable) · 3 ya dio diferencia antes
+   *   0 conteo pendiente que hay que repetir (hubo otro ajuste) · 1 stock negativo · 2 queda poco y se vende (faltante probable) · 3 ya dio diferencia antes
    *   4 el resto · 5 contado en los últimos 7 días (al fondo)
    * Dentro de un mismo nivel manda lo que hace más que no se cuenta (nunca = primero).
    */
@@ -333,6 +371,7 @@ const SGA_ControlStock = (() => {
        WHERE sucursal_id = ? AND estado = 'aprobado' AND delta != 0`, [sucursalId]).map(r => r.producto_id));
     const ultimo = ultimoControl(sucursalId);
     const reciente = hace(7);
+    const recontar = paraRecontar(sucursalId);
 
     return new Map(db().query(
       `SELECT p.id, p.stock_minimo, COALESCE(s.cantidad, 0) AS stock FROM productos p
@@ -340,7 +379,8 @@ const SGA_ControlStock = (() => {
     ).map(p => {
       const v = vendidos.get(p.id) || 0, u = ultimo.get(p.id) || '';
       let nivel = 4, motivo = '';
-      if (u >= reciente) nivel = 5;
+      if (recontar.has(p.id)) { nivel = 0; motivo = 'recontar: hubo otro ajuste'; }
+      else if (u >= reciente) nivel = 5;
       else if (p.stock < 0) { nivel = 1; motivo = 'stock negativo'; }
       else if (v > 0 && p.stock <= Math.max(Number(p.stock_minimo) || 0, 2)) { nivel = 2; motivo = 'queda poco y se vende'; }
       else if (conDiferencia.has(p.id)) { nivel = 3; motivo = 'ya dio diferencia'; }
@@ -364,6 +404,7 @@ const SGA_ControlStock = (() => {
     abrirTanda, tandaAbierta, tanda, terminarTanda, itemsDeTanda, item,
     stockActual, ventasRecientes, conteoPendiente, registrarConteo,
     corregirConteo, descartar, necesitaReconteo, aprobar, ultimoControl,
+    ajustesPosteriores, paraRecontar, recontarAhora,
   };
 })();
 

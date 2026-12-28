@@ -60,7 +60,7 @@ def main():
 
         js = page.evaluate
         suc = js("() => window.SGA_Auth.getCurrentUser().sucursal_id || '1'")
-        js("async () => { await import('/js/modules/grupos_sustitutos.js'); await import('/js/modules/control_stock_motor.js?v=3'); }")
+        js("async () => { await import('/js/modules/grupos_sustitutos.js'); await import('/js/modules/control_stock_motor.js?v=4'); }")
         js(PREPARAR, suc)
 
         stock = lambda pid: js("([p, s]) => window.SGA_ControlStock.stockActual(p, s)", [pid, suc])
@@ -79,7 +79,7 @@ def main():
 
         page.goto(f"{BASE_URL}/index.html#control_stock")
         page.wait_for_selector("#cs-scan")
-        js("async () => { await import('/js/modules/control_stock_motor.js?v=3'); }")
+        js("async () => { await import('/js/modules/control_stock_motor.js?v=4'); }")
 
         # 1
         assert not page.locator("#cs-pausar").is_visible(), "sin nada contado no hay que pausar"
