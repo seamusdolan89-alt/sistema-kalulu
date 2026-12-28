@@ -7,7 +7,7 @@
  *
  * Las reglas viven en control_stock_motor.js; acá no se escribe SQL sobre sus tablas.
  */
-import Motor from './control_stock_motor.js?v=3';
+import Motor from './control_stock_motor.js?v=4';
 import Buscador from './buscador_productos.js?v=4';
 import Grupos from './grupos_sustitutos.js?v=2';
 import { analizar, documento } from './control_stock_informe.js?v=2';
@@ -83,6 +83,7 @@ const ControlStock = (() => {
     st.tanda = Motor.tandaAbierta(st.suc);
     st.enTanda = new Map((st.tanda ? Motor.itemsDeTanda(st.tanda.id) : []).map(i => [i.producto_id, i]));
     st.pendientes = new Map(Motor.pendientes(st.suc).map(i => [i.producto_id, i]));
+    st.recontar = Motor.paraRecontar(st.suc);   // conteos que hay que repetir: salen primero y resaltados
     st.ultimo = Motor.ultimoControl(st.suc);
     st.pausados = Motor.enComprasPausadas(st.suc);
     st.ubicaciones = Motor.ubicaciones(st.suc);
@@ -228,6 +229,11 @@ const ControlStock = (() => {
       return todos.some(p => p.activo) && todos.some(cumple);
     });
     if (st.orden === 'sugeridos') lista = ordenarSugeridos(lista);
+    // Lo que quedó para recontar (hubo otro ajuste después de contarlo) va primero, sea cual sea el orden.
+    if (st.recontar.size) {
+      const marcada = u => [u.id, ...u.miembros.map(m => m.id)].some(id => st.recontar.has(id));
+      lista = [...lista.filter(marcada), ...lista.filter(u => !marcada(u))];
+    }
     // El producto en el que estamos parados se ve aunque los filtros no lo incluyan.
     const fija = st.activa && st.unidadDe.get(st.activa);
     if (fija) {
@@ -244,20 +250,21 @@ const ControlStock = (() => {
   function filaProducto(p, unidad, esMiembro) {
     const esRef = !esMiembro && unidad.miembros.length > 0;
     const item = st.enTanda.get(p.id);
-    const otra = !item && st.pendientes.get(p.id);
+    const marcada = st.recontar.has(p.id);
+    const otra = !item && !marcada && st.pendientes.get(p.id);
     const pausada = st.pausados.has(p.id);
     const clases = [esMiembro ? 'miembro' : '', esRef ? 'ref' : '', p.id === st.activa ? 'activa' : '',
-      pausada ? 'pausada' : ''].filter(Boolean).join(' ');
+      pausada ? 'pausada' : '', marcada ? 'recontar' : ''].filter(Boolean).join(' ');
     let dif = '';
-    if (item) {
+    if (item && !marcada) {
       if (item.delta === 0) dif = '<span class="ok">✔ OK</span>';
       else dif = `<span class="mal">${st.verSistema ? conSigno(item.delta) : 'No coincide'}</span>`;
     }
     const pres = Motor.presentacion(p);
     const aria = `aria-label="Stock contado de ${esc(p.nombre)}"`;
-    let campo = `<input class="cs-qty" inputmode="decimal" autocomplete="off" ${aria} value="${item ? item.stock_contado : ''}">`;
+    let campo = `<input class="cs-qty" inputmode="decimal" autocomplete="off" ${aria} value="${item && !marcada ? item.stock_contado : ''}">`;
     if (pres) {
-      const b = item ? bultosDe(item, pres) : null;
+      const b = item && !marcada ? bultosDe(item, pres) : null;
       campo = `<span class="cs-bultos"><input class="cs-pack" inputmode="decimal" autocomplete="off" aria-label="${esc(pres.unidad)} cerrados de ${esc(p.nombre)}" value="${b ? b.packs : ''}">
         <small>${esc(pres.unidad)} ×${num(pres.porPack)}</small> +
         <input class="cs-qty" inputmode="decimal" autocomplete="off" ${aria} value="${b ? b.sueltas : ''}"> <small>sueltas</small>
@@ -269,7 +276,7 @@ const ControlStock = (() => {
     return `
       <tr data-id="${esc(p.id)}" class="${clases}">
         <td>${esc(p.codigo || '')}</td>
-        <td class="cs-desc">${esRef ? `<button class="cs-exp" data-acc="expandir" aria-label="Ver grupo">${st.expandidos.has(unidad.id) ? '−' : '+'}</button>` : ''}<span class="cs-nombre">${esc(p.nombre)}</span>${p.activo ? '' : '<span class="cs-tag">inactivo</span>'}${pausada ? '<span class="cs-tag pausada">en compra pausada</span>' : ''}${otra ? '<span class="cs-tag pend">pendiente de revisión</span>' : ''}${st.verSistema && st.orden === 'sugeridos' && st.prioridad?.get(p.id)?.motivo ? `<span class="cs-tag cs-motivo">${st.prioridad.get(p.id).motivo}</span>` : ''}</td>
+        <td class="cs-desc">${esRef ? `<button class="cs-exp" data-acc="expandir" aria-label="Ver grupo">${st.expandidos.has(unidad.id) ? '−' : '+'}</button>` : ''}<span class="cs-nombre">${esc(p.nombre)}</span>${p.activo ? '' : '<span class="cs-tag">inactivo</span>'}${pausada ? '<span class="cs-tag pausada">en compra pausada</span>' : ''}${otra ? '<span class="cs-tag pend">pendiente de revisión</span>' : ''}${marcada ? '<span class="cs-tag pausada" title="Se contó, pero después hubo otro ajuste: hay que contarlo de nuevo">⚠ recontar: hubo otro ajuste</span>' : ''}${!marcada && st.verSistema && st.orden === 'sugeridos' && st.prioridad?.get(p.id)?.motivo ? `<span class="cs-tag cs-motivo">${st.prioridad.get(p.id).motivo}</span>` : ''}</td>
         ${sistema}
         <td class="n">${campo}</td>
         <td class="n cs-dif">${dif}</td>
@@ -557,7 +564,7 @@ const ControlStock = (() => {
 
     // Ya contado en esta tanda: ¿es otra ubicación (sumar) o una corrección (reemplazar)?
     const previo = st.enTanda.get(id);
-    if (previo && previo.estado === 'pendiente') {
+    if (previo && previo.estado === 'pendiente' && !st.recontar.has(id)) {   // un recuento siempre reemplaza
       const que = await preguntar(`Ya contaste <b>${num(previo.stock_contado)}</b> de <b>${esc(p.nombre)}</b> en esta tanda.`,
         [{ v: 'sumar', t: `Sumar (${num(previo.stock_contado + contado)})` }, { v: 'reemplazar', t: `Reemplazar por ${num(contado)}` }]);
       if (!que) return enfocar(id);
@@ -708,6 +715,7 @@ const ControlStock = (() => {
     const con = lineas.filter(i => i.delta !== 0);
     const pend = lista => lista.filter(i => i.estado === 'pendiente');
     const okas = pend(sin), difs = pend(con);
+    const difsAprobables = difs.filter(i => !Motor.necesitaReconteo(i));   // las de recontar no se pueden aprobar
 
     const netoGrupo = new Map();
     con.forEach(i => {
@@ -734,22 +742,26 @@ const ControlStock = (() => {
       const unidad = st.unidades.find(u => u.id === g);
       const abierta = i.estado === 'pendiente';
       const marcas = [];
-      if (abierta && Motor.necesitaReconteo(i)) marcas.push('<span class="cs-tag pausada">hubo otro ajuste: recontar</span>');
+      const recontar = abierta && Motor.necesitaReconteo(i);
+      if (recontar) marcas.push('<span class="cs-tag pausada">hubo otro ajuste: recontar</span>');
       if (abierta && st.pausados.has(i.producto_id)) marcas.push('<span class="cs-tag pausada">en compra pausada</span>');
       if (unidad?.miembros.length) marcas.push(`<span class="cs-tag pend">grupo ${esc(st.prods.get(g).nombre)}: neto ${conSigno(netoGrupo.get(g))}</span>`);
       if (i.contado_original != null) marcas.push(`<span class="cs-tag">editado (decía ${num(i.contado_original)})</span>`);
       return `<tr ${abierta ? `data-item="${esc(i.id)}"` : ''}>
-        <td>${esc(producto(i).codigo || '')}</td><td>${esc(producto(i).nombre)} ${marcas.join(' ')}</td>
+        <td>${esc(producto(i).codigo || '')}</td><td>${esc(producto(i).nombre)} ${marcas.join(' ')}${recontar
+          ? '<small class="cs-detalle">Si no lo recontás ahora, queda pendiente y sale primero, resaltado, en el próximo control.</small>' : ''}</td>
         <td class="n">${num(i.stock_sistema)}</td>
         <td class="n">${abierta
           ? `<input class="cs-qty" data-editar inputmode="decimal" value="${i.stock_contado}" aria-label="Stock contado">`
           : num(i.stock_contado)}${detalle(i)}</td>
         <td class="n mal cs-dif">${conSigno(i.delta)}</td>
         <td class="n cs-valor">${valor(i) == null ? 'sin costo' : plata(valor(i))}</td>${quien(i)}
-        <td class="n">${abierta
-          ? `<button class="cs-btn pri" data-rev="aprobar">Aprobar</button>
+        <td class="n">${!abierta ? '<span class="ok">✔ Ajustado</span>' : recontar
+          ? `<button class="cs-btn pri" data-rev="recontar-ahora" title="Contarlo de nuevo ahora, contra el stock de hoy">Recontar ahora</button>
+             <button class="cs-btn" data-rev="ver-ajuste" title="Ver qué ajuste se hizo después del conteo">Ver ajuste</button>
              <button class="cs-btn" data-rev="descartar" title="No ajustar: para volver a contar">Descartar</button>`
-          : '<span class="ok">✔ Ajustado</span>'}</td></tr>`;
+          : `<button class="cs-btn pri" data-rev="aprobar">Aprobar</button>
+             <button class="cs-btn" data-rev="descartar" title="No ajustar: para volver a contar">Descartar</button>`}</td></tr>${panelRevision(i)}`;
     }).join('');
 
     // Sin nada por confirmar, la sección de coincidencias se pliega sola.
@@ -770,7 +782,7 @@ const ControlStock = (() => {
         <div class="cs-panel-fila">
           <b>Con diferencia (${con.length})</b>
           <span>a costo: <b class="${total < 0 ? 'mal' : ''}">${plata(total)}</b>${sinCosto ? ` (${sinCosto} sin costo)` : ''}</span>
-          ${difs.length ? `<button class="cs-btn pri" style="margin-left:auto;" data-rev="todas">Aprobar ${difs.length === 1 ? 'la diferencia' : `las ${difs.length} diferencias`}</button>` : ''}
+          ${difsAprobables.length ? `<button class="cs-btn pri" style="margin-left:auto;" data-rev="todas">Aprobar ${difsAprobables.length === 1 ? 'la diferencia' : `las ${difsAprobables.length} diferencias`}</button>` : ''}
         </div>
         <table style="margin-top:8px;"><thead><tr><th>Código</th><th>Descripción</th><th class="n">Sistema</th><th class="n">Contado</th>
           <th class="n">Diferencia</th><th class="n">A costo</th><th>Contó</th><th class="n">Acciones</th></tr></thead><tbody>${filasCon}</tbody></table>
@@ -784,9 +796,52 @@ const ControlStock = (() => {
     ge('cs-body').innerHTML = `<div class="cs-revision">${!pendientes.length
       ? '<div class="cs-card cs-vacio">No hay conteos pendientes de revisión.</div>'
       : seccionSin + seccionCon}</div>`;
-    st.lineas = { okas: okas.map(i => i.id), difs: difs.map(i => i.id) };
+    st.lineas = { okas: okas.map(i => i.id), difs: difsAprobables.map(i => i.id) };
     renderInforme();
     ge('cs-body').querySelector('.cs-revision').scrollTop = bajada;
+  }
+
+  // Panel que se abre debajo de una línea "hubo otro ajuste": ver qué pasó, o contarla de nuevo ahí mismo.
+  function panelRevision(i) {
+    const pn = st.revPanel;
+    if (!pn || pn.itemId !== i.id) return '';
+    const nombre = (st.prods.get(i.producto_id) || { nombre: '(producto eliminado)' }).nombre;
+    const hoy = Motor.stockActual(i.producto_id, i.sucursal_id);
+    if (pn.tipo === 'ajuste') {
+      const aj = Motor.ajustesPosteriores(i);
+      return `<tr class="cs-rev-panel" data-item="${esc(i.id)}"><td colspan="8">
+        <div class="cs-panel-fila"><span>Se contó el <b>${fecha(i.fecha_conteo)}</b>: sistema ${num(i.stock_sistema)}, contado ${num(i.stock_contado)} (<b>${conSigno(i.delta)}</b>).
+          Después se ajustó el stock de otra forma:</span></div>
+        <table style="margin:8px 0;"><thead><tr><th>Cuándo</th><th>Qué</th><th class="n">Cantidad</th><th>Motivo</th><th>Quién</th></tr></thead><tbody>
+          ${aj.map(a => `<tr><td>${fecha(a.fecha)}</td><td>${esc(a.etiqueta)}</td><td class="n ${a.delta < 0 ? 'mal' : ''}">${conSigno(a.delta)}</td>
+            <td>${esc(a.motivo || '')}</td><td>${esc(a.usuario || '—')}</td></tr>`).join('')
+            || '<tr><td colspan="5">No se encontró el ajuste (puede estar todavía sin sincronizar).</td></tr>'}
+        </tbody></table>
+        <div class="cs-panel-fila"><span>Stock hoy: <b>${num(hoy)}</b>. Aprobar este conteo ajustaría dos veces lo mismo: hay que contarlo de nuevo.</span>
+          <button class="cs-btn pri" data-rev="recontar-ahora">Recontar ahora</button>
+          <button class="cs-btn" data-rev="cerrar-panel">Cerrar</button></div></td></tr>`;
+    }
+    return `<tr class="cs-rev-panel" data-item="${esc(i.id)}"><td colspan="8"><div class="cs-panel-fila">
+      <span>Contá <b>${esc(nombre)}</b> de nuevo. Stock en el sistema hoy: <b>${num(hoy)}</b>.</span>
+      <label>Contado ahora (unidades) <input class="cs-recuento" data-recuento inputmode="decimal" autocomplete="off" aria-label="Stock contado ahora"></label>
+      <button class="cs-btn pri" data-rev="confirmar-recuento">Confirmar</button>
+      <button class="cs-btn" data-rev="cerrar-panel">Cancelar</button>
+      <small class="cs-detalle">Reemplaza el conteo anterior: la diferencia se calcula contra el stock de hoy y después se aprueba como cualquier otra.</small>
+    </div></td></tr>`;
+  }
+
+  function confirmarRecuento(itemId) {
+    const campo = ge('cs-body').querySelector('input[data-recuento]');
+    const v = String(campo?.value ?? '').trim();
+    if (!v || !(leerNumero(v) >= 0)) { aviso('Ingresá la cantidad contada.'); return campo?.focus(); }
+    let it;
+    try { it = Motor.recontarAhora({ itemId, contado: v, usuarioId: st.user.id }); }
+    catch (e) { return aviso(e.message); }
+    st.revPanel = null;
+    window.SGA_Sync?.pushPending?.();
+    aviso(it.delta === 0 ? 'Coincide ✔ con el sistema' : `Nueva diferencia: ${conSigno(it.delta)}`, it.delta === 0 ? 'success' : 'warning');
+    cargarDatos();
+    renderRevision();
   }
 
   // El informe se abre solo al terminar de resolver una tanda (o al elegirlo) y se va con "Cerrar"
@@ -846,6 +901,13 @@ const ControlStock = (() => {
       return renderRevision();
     }
     if (accion === 'aprobar') return aprobar([itemId]);
+    if (accion === 'ver-ajuste' || accion === 'recontar-ahora') {
+      st.revPanel = { itemId, tipo: accion === 'ver-ajuste' ? 'ajuste' : 'recontar' };
+      renderRevision();
+      return ge('cs-body').querySelector('input[data-recuento]')?.focus();
+    }
+    if (accion === 'cerrar-panel') { st.revPanel = null; return renderRevision(); }
+    if (accion === 'confirmar-recuento') return confirmarRecuento(itemId);
     if (accion === 'pdf') return (window.SGA_Impresion || Impresion).imprimirHTML(documentoInforme(st.informe));
     if (accion === 'ok-todos') { st.sinAbierta = null; return aprobar(st.lineas.okas); }
     if (accion === 'todas') {
@@ -894,6 +956,11 @@ const ControlStock = (() => {
 
   function alTeclear(e) {
     const t = e.target;
+    if (t.matches('input[data-recuento]')) {
+      if (e.key === 'Enter') { e.preventDefault(); confirmarRecuento(t.closest('tr').dataset.item); }
+      else if (e.key === 'Escape') { e.stopPropagation(); st.revPanel = null; renderRevision(); }
+      return;
+    }
     if (t.matches('input[data-ubic]')) {
       const panel = t.closest('tr');
       if (e.key === 'Escape') return recontar(panel.previousElementSibling.dataset.id);
@@ -966,6 +1033,7 @@ const ControlStock = (() => {
   function cambiarTab(tab) {
     st.tab = tab;
     st.panel = null;
+    st.revPanel = null;
     st.informe = null;
     ge('cs-tabs').querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     ge('cs-titulo').textContent = `Control de Stock — ${tab === 'contar' ? 'Conteo' : 'Revisión'}`;
@@ -978,7 +1046,7 @@ const ControlStock = (() => {
     const user = window.SGA_Auth.getCurrentUser();
     const root = ge('cs-root');
     st = {
-      user, suc: user.sucursal_id || '1', orden: 'nombre', limite: PAGINA, activa: null, panel: null,
+      user, suc: user.sucursal_id || '1', orden: 'nombre', limite: PAGINA, activa: null, panel: null, revPanel: null, recontar: new Set(),
       expandidos: new Set(), timer: null, cerrarModal: null,
       puedeVer: window.SGA_Permisos.can('can_control_stock_ver_sistema'),
       verSistema: window.SGA_Permisos.can('can_control_stock_ver_sistema'),
