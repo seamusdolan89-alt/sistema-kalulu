@@ -26,6 +26,7 @@ const Informes = (() => {
     { id: 'ventas_transaccion', label: 'Ventas por Transacción' },
     { id: 'ventas_lineas',      label: 'Ventas por línea de ticket' },
     { id: 'compras_proveedor',  label: 'Compras a Proveedores' },
+    { id: 'iva_cobros',         label: 'Cobros por medio e IVA ventas vs compras' },
     { id: 'quiebres_stock',     label: 'Quiebres de Stock' },
     { id: 'control_stock',      label: 'Controles de Stock' },
     { id: 'ventas_vendedor',    label: 'Ventas por Vendedor' },
@@ -388,6 +389,132 @@ const Informes = (() => {
           </table>
         </div>
       `}
+    `;
+  }
+
+  // ── REPORT: Cobros por medio e IVA ventas vs compras (29/12/2026) ───────────
+  // Pedido del dueño: (1) de toda la plata que se RECIBIÓ, cuánto por cada medio (cobranza de ventas +
+  // deuda vieja cobrada + vuelto a favor + otros ingresos; el fiado y el saldo a favor no son plata que
+  // entra); (2) lo vendido por alícuota de IVA; (3) lo comprado por alícuota, para contrastar las
+  // facturas de venta con las de compra. La alícuota de una venta es la que tiene HOY el producto
+  // (productos.iva): las ventas no guardan la alícuota del momento. Sin alícuota cargada = "Sin dato".
+  // Los precios de venta incluyen IVA; el descuento del ticket se reparte en sus líneas para que la suma
+  // dé lo vendido. Las compras salen de compra_items (subtotal neto, ya con descuento de línea).
+  function alicuotaDe(v) {
+    const n = parseFloat(String(v == null ? '' : v).replace(',', '.'));
+    return n === 21 ? '21' : (n === 10.5 ? '10.5' : 'sd');
+  }
+
+  function queryIvaCobros() {
+    const desde = toUTC(state.desde), hasta = toUTC(addOneDay(state.hasta));
+    const sid = state.sucursalId, db = window.SGA_DB;
+    const dia = col => `SUBSTR(DATETIME(${col}, 'localtime'), 1, 10)`;
+    void dia;
+
+    // 1) Plata recibida por medio (mismo criterio que el Resumen Diario, pero un renglón por medio).
+    const nombres = new Map(db.query('SELECT id, nombre FROM medios_cobro').map(m => [m.id, m.nombre]));
+    const medios = new Map();
+    const sumar = (medio, monto) => {
+      const k = medio || 'efectivo';
+      medios.set(k, (medios.get(k) || 0) + (parseFloat(monto) || 0));
+    };
+    db.query(`
+      SELECT vp.medio AS medio, SUM(vp.monto) AS monto FROM ventas v JOIN venta_pagos vp ON vp.venta_id = v.id
+      WHERE v.estado = 'completada' AND v.sucursal_id = ? AND v.fecha >= ? AND v.fecha < ?
+        AND vp.medio NOT IN ('cuenta_corriente', 'saldo_favor') GROUP BY vp.medio`, [sid, desde, hasta])
+      .forEach(r => sumar(r.medio, r.monto));
+    const fiado = db.query(`
+      SELECT COALESCE(SUM(vp.monto), 0) AS m FROM ventas v JOIN venta_pagos vp ON vp.venta_id = v.id
+      WHERE v.estado = 'completada' AND v.sucursal_id = ? AND v.fecha >= ? AND v.fecha < ?
+        AND vp.medio = 'cuenta_corriente'`, [sid, desde, hasta])[0]?.m || 0;
+    db.query(`
+      SELECT COALESCE(i.medio, 'efectivo') AS medio, SUM(i.monto) AS monto FROM ingresos_caja i
+      JOIN sesiones_caja sc ON sc.id = i.sesion_caja_id
+      WHERE sc.sucursal_id = ? AND i.fecha >= ? AND i.fecha < ? GROUP BY COALESCE(i.medio, 'efectivo')`, [sid, desde, hasta])
+      .forEach(r => sumar(r.medio, r.monto));
+    const cobros = [...medios.entries()].map(([id, monto]) => ({ id, nombre: nombres.get(id) || id, monto }))
+      .filter(m => Math.abs(m.monto) > 0.004).sort((a, b) => b.monto - a.monto);
+
+    // 2) Ventas por alícuota.
+    const ventas = { '21': { bruto: 0, costo: 0 }, '10.5': { bruto: 0, costo: 0 }, sd: { bruto: 0, costo: 0 } };
+    db.query(`
+      SELECT COALESCE(p.iva, '') AS iva,
+             SUM(vi.subtotal * CASE WHEN COALESCE(v.subtotal, 0) > 0 THEN v.total / v.subtotal ELSE 1 END) AS bruto,
+             SUM(vi.cantidad * COALESCE(vi.costo_unitario, 0)) AS costo
+      FROM venta_items vi JOIN ventas v ON vi.venta_id = v.id LEFT JOIN productos p ON p.id = vi.producto_id
+      WHERE v.estado = 'completada' AND v.sucursal_id = ? AND v.fecha >= ? AND v.fecha < ?
+      GROUP BY COALESCE(p.iva, '')`, [sid, desde, hasta]).forEach(r => {
+      const a = ventas[alicuotaDe(r.iva)];
+      a.bruto += r.bruto || 0; a.costo += r.costo || 0;
+    });
+    const totalVentas = db.query(`SELECT COALESCE(SUM(total), 0) AS t FROM ventas
+      WHERE estado = 'completada' AND sucursal_id = ? AND fecha >= ? AND fecha < ?`, [sid, desde, hasta])[0]?.t || 0;
+
+    // 3) Compras por alícuota (neto de las líneas) + el IVA que declaran las cabeceras de Factura A.
+    const compras = { '21': 0, '10.5': 0, sd: 0 };
+    db.query(`
+      SELECT COALESCE(ci.iva, '') AS iva, SUM(ci.subtotal) AS neto
+      FROM compra_items ci JOIN compras c ON c.id = ci.compra_id
+      WHERE c.sucursal_id = ? AND substr(c.fecha, 1, 10) BETWEEN ? AND ?
+        AND COALESCE(c.estado, 'confirmada') NOT IN ('anulada', 'borrador')
+        AND COALESCE(ci.tipo, 'producto') <> 'muestra'
+      GROUP BY COALESCE(ci.iva, '')`, [sid, state.desde, state.hasta]).forEach(r => { compras[alicuotaDe(r.iva)] += r.neto || 0; });
+    const cab = queryComprasProveedor();
+    const ivaCab = { '21': cab.reduce((s, r) => s + (r.iva21 || 0), 0), '10.5': cab.reduce((s, r) => s + (r.iva105 || 0), 0) };
+
+    return { cobros, fiado, ventas, totalVentas, compras, ivaCab };
+  }
+
+  function renderIvaCobros(d) {
+    const sumC = d.cobros.reduce((s, m) => s + m.monto, 0);
+    const T = [['21', 'IVA 21%', 0.21], ['10.5', 'IVA 10,5%', 0.105], ['sd', 'Sin alícuota cargada', 0]];
+    const v = k => d.ventas[k], neto = (k, r) => v(k).bruto / (1 + r);
+    const filas = T.map(([k, nombre, r]) => ({
+      k, nombre, r, brutoV: v(k).bruto, netoV: neto(k, r), ivaV: v(k).bruto - neto(k, r), costoV: v(k).costo,
+      netoC: d.compras[k], ivaC: d.compras[k] * r,
+    }));
+    const tot = key => filas.reduce((s, f) => s + f[key], 0);
+    const pct = (x, t) => t ? fmtNum(x * 100 / t, 1) + '%' : '—';
+    const ratio = (a, b) => b > 0.005 ? fmtNum(a / b, 2) + '×' : '—';
+    const sd = filas[2];
+    return `
+      ${reportHeader('Cobros por medio e IVA ventas vs compras')}
+      <div class="inf-kpi-row">
+        <div class="inf-kpi highlight"><div class="inf-kpi-label">Total recibido</div><div class="inf-kpi-value">${fmtPeso(sumC)}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">Vendido (con IVA)</div><div class="inf-kpi-value">${fmtPeso(d.totalVentas)}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">IVA débito (ventas)</div><div class="inf-kpi-value">${fmtPeso(tot('ivaV'))}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">IVA crédito (compras)</div><div class="inf-kpi-value">${fmtPeso(tot('ivaC'))}</div></div>
+      </div>
+
+      <h4 style="margin:16px 0 6px;">1. Plata recibida por medio</h4>
+      ${d.cobros.length === 0 ? '<div class="inf-empty">No hay cobros en el período.</div>' : `
+      <div class="inf-table-wrap"><table class="inf-table">
+        <thead><tr><th>Medio</th><th class="num">Monto</th><th class="num">% del total</th></tr></thead>
+        <tbody>${d.cobros.map(m => `<tr><td>${esc(m.nombre)}</td><td class="num">${fmtPeso(m.monto)}</td><td class="num">${pct(m.monto, sumC)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td class="bold">Total recibido</td><td class="num bold">${fmtPeso(sumC)}</td><td class="num bold">100%</td></tr></tfoot>
+      </table></div>`}
+      <div class="inf-q-aviso">Incluye cobranza de ventas, deuda vieja cobrada, vuelto a favor y otros ingresos. No incluye lo fiado en el período (${fmtPeso(d.fiado)}) ni el saldo a favor usado: no es plata que entra.</div>
+
+      <h4 style="margin:16px 0 6px;">2 y 3. Vendido y comprado por alícuota de IVA</h4>
+      <div class="inf-table-wrap"><table class="inf-table">
+        <thead><tr><th>Alícuota</th>
+          <th class="num">Vendido (con IVA)</th><th class="num">% ventas</th><th class="num">Neto vendido</th><th class="num">IVA débito</th><th class="num" title="Costo de lo vendido, sin IVA">Costo de lo vendido</th>
+          <th class="num">Neto comprado</th><th class="num">% compras</th><th class="num">IVA crédito</th><th class="num" title="Neto vendido ÷ neto comprado">Vendido / comprado</th></tr></thead>
+        <tbody>${filas.map(f => `<tr><td>${esc(f.nombre)}</td>
+          <td class="num">${fmtPeso(f.brutoV)}</td><td class="num">${pct(f.brutoV, tot('brutoV'))}</td><td class="num">${fmtPeso(f.netoV)}</td>
+          <td class="num">${f.r ? fmtPeso(f.ivaV) : '—'}</td><td class="num">${fmtPeso(f.costoV)}</td>
+          <td class="num">${fmtPeso(f.netoC)}</td><td class="num">${pct(f.netoC, tot('netoC'))}</td>
+          <td class="num">${f.r ? fmtPeso(f.ivaC) : '—'}</td><td class="num">${f.r ? ratio(f.netoV, f.netoC) : '—'}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td class="bold">Total</td>
+          <td class="num bold">${fmtPeso(tot('brutoV'))}</td><td class="num bold">100%</td><td class="num bold">${fmtPeso(tot('netoV'))}</td>
+          <td class="num bold">${fmtPeso(tot('ivaV'))}</td><td class="num bold">${fmtPeso(tot('costoV'))}</td>
+          <td class="num bold">${fmtPeso(tot('netoC'))}</td><td class="num bold">100%</td>
+          <td class="num bold">${fmtPeso(tot('ivaC'))}</td><td class="num bold">${ratio(tot('netoV'), tot('netoC'))}</td></tr></tfoot>
+      </table></div>
+      <div class="inf-q-aviso">IVA a pagar estimado (débito − crédito): <b>${fmtPeso(tot('ivaV') - tot('ivaC'))}</b>. Es una estimación para ver razonabilidad, no una declaración.</div>
+      <div class="inf-q-aviso">IVA declarado en las cabeceras de las facturas A de compra (notas de crédito restan): 21% ${fmtPeso(d.ivaCab['21'])} · 10,5% ${fmtPeso(d.ivaCab['10.5'])}. Si difiere del IVA crédito de arriba, hay compras sin alícuota cargada en sus líneas o facturas B/C sin discriminar.</div>
+      ${sd.brutoV > 0.005 || sd.netoC > 0.005 ? `<div class="inf-q-aviso">Hay ${fmtPeso(sd.brutoV)} vendidos y ${fmtPeso(sd.netoC)} comprados en productos sin alícuota cargada (Editor de Producto → IVA). Se muestran aparte y no generan IVA en este cálculo; los exentos o 0% caen acá.</div>` : ''}
+      <div class="inf-q-aviso">La alícuota de las ventas es la que tiene hoy cada producto (el sistema no guarda la del momento de la venta). Lo comprado en el período no es lo mismo que el costo de lo vendido: la diferencia es la variación de stock.</div>
     `;
   }
 
@@ -1418,6 +1545,10 @@ const Informes = (() => {
           case 'ventas_lineas':
             state.data = queryVentasLineas();
             resultsEl.innerHTML = renderVentasLineas(state.data);
+            break;
+          case 'iva_cobros':
+            state.data = queryIvaCobros();
+            resultsEl.innerHTML = renderIvaCobros(state.data);
             break;
           case 'compras_proveedor':
             state.data = queryComprasProveedor();
@@ -3628,6 +3759,15 @@ const Informes = (() => {
     }
     if (rep === 'control_stock') {
       return { title, periodo, ...ControlStockInforme.filasExcel(rows), formatos: { fechaHora: [0], moneda: [8, 9] } };
+    }
+    if (rep === 'iva_cobros') {
+      const d = rows, sec = [];
+      d.cobros.forEach(m => sec.push(['Plata recibida', m.nombre, m.monto, '', '', '', '']));
+      [['21', 'IVA 21%', 0.21], ['10.5', 'IVA 10,5%', 0.105], ['sd', 'Sin alícuota cargada', 0]].forEach(([k, n, r]) => {
+        const b = d.ventas[k].bruto, nv = b / (1 + r);
+        sec.push(['Ventas y compras por alícuota', n, b, nv, b - nv, d.compras[k], d.compras[k] * r]);
+      });
+      return { title, periodo, headers: ['Sección', 'Concepto', 'Monto / vendido con IVA', 'Neto vendido', 'IVA débito', 'Neto comprado', 'IVA crédito'], data: sec };
     }
     if (rep === 'ventas_lineas') {
       const headers = ['N° Venta','Fecha','Hora','Vendedor','Cliente','Código','Producto','Categoría',
