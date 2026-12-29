@@ -7,7 +7,8 @@ total) para contrastarlo con el CMV. Con la UI real y datos sembrados:
 - compra anulada y compra fuera del período NO cuentan
 - la nota de crédito de proveedor RESTA (fila en negativo)
 - aviso de remitos sin facturar
-- totales: neto 1400, IVA 189, total 1589; el CSV trae las mismas filas
+- impuestos abiertos como en la cabecera de Compras: IVA 21%, IVA 10,5%, imp. interno, perc. IVA, perc. IIBB
+- totales: neto 1400, IVA 21% 189, IVA 10,5% 52,5, interno 30, perc. 20 y 15, total 1706,5; el CSV trae las mismas filas
 - el permiso can_informes_compras_proveedor existe
 
 Correr (server en :8765):  python tests/e2e/test_informes_compras_proveedor.py
@@ -45,12 +46,12 @@ def main():
           db.run(`UPDATE proveedores SET razon_social='Proveedor Test SA' WHERE id=?`, [prov]);
           const hoy = now.slice(0, 10);
           const viejo = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
-          const compra = (id, fecha, total, estado, cond, num, neto, i21) => db.run(
+          const compra = (id, fecha, total, estado, cond, num, neto, i21, ex = [0, 0, 0, 0]) => db.run(
             `INSERT INTO compras (id, sucursal_id, proveedor_id, usuario_id, fecha, numero_factura, total, estado,
-               condicion_compra, subtotal_neto, iva_21, sync_status, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-            [id, suc, prov, usr, fecha, num, total, estado, cond, neto, i21, now]);
-          compra('cp-a', hoy, 1210, 'confirmada', 'Factura A', '0001', 1000, 210);
+               condicion_compra, subtotal_neto, iva_21, iva_105, imp_interno, percepcion_iva, percepcion_iibb, sync_status, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+            [id, suc, prov, usr, fecha, num, total, estado, cond, neto, i21, ex[0], ex[1], ex[2], ex[3], now]);
+          compra('cp-a', hoy, 1327.5, 'confirmada', 'Factura A', '0001', 1000, 210, [52.5, 30, 20, 15]);
           compra('cp-b', hoy, 500, 'confirmada', 'Factura B', '0002', 0, 0);
           compra('cp-x', hoy, 9999, 'anulada', 'Factura A', '0003', 9000, 999);
           compra('cp-v', viejo, 7777, 'confirmada', 'Factura B', '0004', 0, 0);
@@ -80,14 +81,16 @@ def main():
         fb = next(f for f in filas if "Factura B" in f)
         assert "*" in fb, f"BUG: Factura B deberia marcarse como sin discriminar: {fb}"
         foot = res.locator("tfoot").inner_text().replace("\t", " ")
-        for esperado in ("1.400", "189", "1.589"):
+        for esperado in ("1.400", "189", "52,5", "30", "20", "15", "1.706"):
             assert esperado in foot, f"BUG: falta {esperado} en los totales: {foot}"
-        print("OK - 3 filas, anulada/vieja fuera, NC resta, totales 1400 / 189 / 1589")
+        print("OK - 3 filas, anulada/vieja fuera, NC resta, impuestos abiertos y totales")
 
         with page.expect_download() as dl:
             page.locator("#inf-btn-csv").click()
         csv = open(dl.value.path(), encoding="utf-8-sig").read()
         assert "Nota de crédito" in csv and "Factura A" in csv and "Proveedor Test SA" in csv, csv[:600]
+        for h in ("IVA 21%", "IVA 10,5%", "Imp. interno", "Perc. IVA", "Perc. IIBB"):
+            assert h in csv, f"BUG: falta la columna {h} en el CSV"
         assert "-121" in csv, f"BUG: la NC deberia salir negativa en el CSV:\n{csv[:700]}"
         print("OK - el CSV trae las filas y la NC en negativo")
 
