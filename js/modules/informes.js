@@ -279,10 +279,10 @@ const Informes = (() => {
   // ── REPORT: Compras a Proveedores (29/12/2026) ──────────────────────────────
   // Cuánto se gastó en mercadería, comprobante por comprobante: fecha, proveedor, neto, impuestos y
   // total — para contrastarlo con el CMV de "Ventas por Producto". compras.total es el importe COMPLETO
-  // de la factura (con IVA, internos y percepciones). Solo la Factura A trae el neto y el IVA discriminados
-  // (subtotal_neto/iva_105/iva_21): en B, C, ticket y remito valorizado el importe es uno solo, así que
-  // sale entero como neto y se marca "sin discriminar". "Otros impuestos" = lo que queda entre el total y
-  // neto+IVA (interno + percepciones). Las notas de crédito de proveedor restan (filas en negativo).
+  // de la factura (con IVA, internos y percepciones). Solo la Factura A trae el neto y los impuestos
+  // discriminados, igual que la cabecera de Compras (IVA 21%, IVA 10,5%, imp. interno, percepción IVA y IIBB):
+  // en B, C, ticket y remito valorizado el importe es uno solo, así que sale entero como neto y se marca
+  // "sin discriminar". "Otros / dif." = lo que no cierra entre el total y el desglose. Las notas de crédito de proveedor restan (filas en negativo).
   function queryComprasProveedor() {
     const sid = state.sucursalId, desde = state.desde, hasta = state.hasta;
     const db = window.SGA_DB;
@@ -290,7 +290,9 @@ const Informes = (() => {
       SELECT c.id, substr(c.fecha, 1, 10) AS fecha, COALESCE(pr.razon_social, '(sin proveedor)') AS proveedor,
              c.condicion_compra, c.factura_pv, c.numero_factura, COALESCE(c.estado, 'confirmada') AS estado,
              COALESCE(c.total, 0) AS total, COALESCE(c.subtotal_neto, 0) AS subtotal_neto,
-             COALESCE(c.iva_105, 0) + COALESCE(c.iva_21, 0) AS iva
+             COALESCE(c.iva_105, 0) AS iva_105, COALESCE(c.iva_21, 0) AS iva_21,
+             COALESCE(c.imp_interno, 0) AS imp_interno, COALESCE(c.percepcion_iva, 0) AS percepcion_iva,
+             COALESCE(c.percepcion_iibb, 0) AS percepcion_iibb
       FROM compras c
       LEFT JOIN proveedores pr ON pr.id = c.proveedor_id
       WHERE c.sucursal_id = ? AND substr(c.fecha, 1, 10) BETWEEN ? AND ?
@@ -301,7 +303,10 @@ const Informes = (() => {
              pp.condicion_nc, pp.numero_comprobante, COALESCE(pp.nc_provisoria, 0) AS provisoria,
              COALESCE((SELECT SUM(m.monto) FROM pagos_proveedores_metodos m
                        WHERE m.pago_id = pp.id AND m.metodo = 'nota_credito'), 0) AS total,
-             COALESCE(pp.subtotal_neto, 0) AS subtotal_neto, COALESCE(pp.iva_105, 0) + COALESCE(pp.iva_21, 0) AS iva
+             COALESCE(pp.subtotal_neto, 0) AS subtotal_neto,
+             COALESCE(pp.iva_105, 0) AS iva_105, COALESCE(pp.iva_21, 0) AS iva_21,
+             COALESCE(pp.imp_interno, 0) AS imp_interno, COALESCE(pp.percepcion_iva, 0) AS percepcion_iva,
+             COALESCE(pp.percepcion_iibb, 0) AS percepcion_iibb
       FROM pagos_proveedores pp
       LEFT JOIN proveedores pr ON pr.id = pp.proveedor_id
       WHERE pp.tipo = 'nota_credito' AND (pp.sucursal_id = ? OR pp.sucursal_id IS NULL)
@@ -315,11 +320,14 @@ const Informes = (() => {
     const armar = (r, signo, tipo, comprobante) => {
       const total = signo * (r.total || 0);
       const discriminado = r.subtotal_neto > 0.005;
+      const d = k => (discriminado ? signo * (r[k] || 0) : 0);
       const neto = discriminado ? signo * r.subtotal_neto : total;
-      const iva  = discriminado ? signo * r.iva : 0;
-      const otros = Math.round((total - neto - iva) * 100) / 100;
-      return { fecha: r.fecha, proveedor: r.proveedor, tipo, comprobante, neto, iva, otros, total, discriminado, nc: signo < 0,
-               provisoria: !!r.provisoria };
+      const iva105 = d('iva_105'), iva21 = d('iva_21'), interno = d('imp_interno');
+      const percIva = d('percepcion_iva'), percIibb = d('percepcion_iibb');
+      // Lo que no cierra entre el total y el desglose (redondeos, o un interno ya incluido en el costo de las líneas).
+      const dif = Math.round((total - neto - iva105 - iva21 - interno - percIva - percIibb) * 100) / 100;
+      return { fecha: r.fecha, proveedor: r.proveedor, tipo, comprobante, neto, iva105, iva21, interno, percIva, percIibb, dif,
+               total, discriminado, nc: signo < 0, provisoria: !!r.provisoria };
     };
     const filas = [
       ...compras.map(r => armar(r, 1, r.condicion_compra || 'Compra',
@@ -336,7 +344,8 @@ const Informes = (() => {
   function renderComprasProveedor(rows) {
     const sum = (arr, k) => arr.reduce((s, r) => s + (r[k] || 0), 0);
     const compras = rows.filter(r => !r.nc), ncs = rows.filter(r => r.nc);
-    const impuestos = sum(rows, 'iva') + sum(rows, 'otros');
+    const impuestos = sum(rows, 'iva105') + sum(rows, 'iva21') + sum(rows, 'interno') + sum(rows, 'percIva')
+                    + sum(rows, 'percIibb') + sum(rows, 'dif');
     const sinDesglose = compras.filter(r => !r.discriminado).length;
     return `
       ${reportHeader('Compras a Proveedores')}
@@ -355,7 +364,10 @@ const Informes = (() => {
           <table class="inf-table">
             <thead><tr>
               <th>Fecha</th><th>Proveedor</th><th>Comprobante</th>
-              <th class="num">Neto</th><th class="num">IVA</th><th class="num">Otros imp.</th><th class="num">Total</th>
+              <th class="num">Neto</th><th class="num">IVA 21%</th><th class="num">IVA 10,5%</th><th class="num">Imp. interno</th>
+              <th class="num">Perc. IVA</th><th class="num">Perc. IIBB</th>
+              <th class="num" title="Lo que no cierra entre el total y el desglose (redondeos, o un impuesto interno ya incluido en el costo de las líneas)">Otros / dif.</th>
+              <th class="num">Total</th>
             </tr></thead>
             <tbody>
               ${rows.map(r => `<tr${r.nc ? ' class="text-danger"' : ''}>
@@ -363,16 +375,14 @@ const Informes = (() => {
                 <td>${esc(r.proveedor)}</td>
                 <td>${esc(r.tipo)}${r.comprobante ? ' · <span class="mono">' + esc(r.comprobante) + '</span>' : ''}</td>
                 <td class="num">${fmtPeso(r.neto)}${r.discriminado ? '' : ' *'}</td>
-                <td class="num">${fmtPeso(r.iva)}</td>
-                <td class="num">${fmtPeso(r.otros)}</td>
+                ${['iva21', 'iva105', 'interno', 'percIva', 'percIibb', 'dif'].map(k => `<td class="num">${fmtPeso(r[k])}</td>`).join('')}
                 <td class="num bold">${fmtPeso(r.total)}</td>
               </tr>`).join('')}
             </tbody>
             <tfoot><tr>
                 <td colspan="3" class="bold">Total</td>
                 <td class="num bold">${fmtPeso(sum(rows, 'neto'))}</td>
-                <td class="num bold">${fmtPeso(sum(rows, 'iva'))}</td>
-                <td class="num bold">${fmtPeso(sum(rows, 'otros'))}</td>
+                ${['iva21', 'iva105', 'interno', 'percIva', 'percIibb', 'dif'].map(k => `<td class="num bold">${fmtPeso(sum(rows, k))}</td>`).join('')}
                 <td class="num bold">${fmtPeso(sum(rows, 'total'))}</td>
             </tr></tfoot>
           </table>
@@ -3632,9 +3642,11 @@ const Informes = (() => {
       return { title, periodo, headers, data };
     }
     if (rep === 'compras_proveedor') {
-      const headers = ['Fecha','Proveedor','Tipo','Comprobante','Neto','IVA','Otros impuestos','Total','Neto/IVA discriminado'];
+      const headers = ['Fecha','Proveedor','Tipo','Comprobante','Neto','IVA 21%','IVA 10,5%','Imp. interno',
+                       'Perc. IVA','Perc. IIBB','Otros / dif.','Total','Desglose impositivo'];
       const data = rows.map(r => [fmtFechaCorta(r.fecha), r.proveedor, r.tipo, r.comprobante,
-        r.neto, r.iva, r.otros, r.total, r.nc ? '' : (r.discriminado ? 'Sí' : 'No (importe único)')]);
+        r.neto, r.iva21, r.iva105, r.interno, r.percIva, r.percIibb, r.dif, r.total,
+        r.discriminado ? 'Sí' : 'No (importe único)']);
       return { title, periodo, headers, data };
     }
     if (rep === 'ventas_transaccion') {
