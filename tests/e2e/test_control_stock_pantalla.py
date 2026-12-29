@@ -210,11 +210,12 @@ def main():
         assert "ZZ Agua 500ml" in sec_sin.inner_text()
         assert sec_sin.bounding_box()["y"] < sec_con.bounding_box()["y"], "primero las sin diferencia"
         page.click('[data-rev="ok-todos"]')
-        assert sec_sin.locator("tbody tr").count() == 0, "despues del OK la seccion se pliega"
-        assert "Todos verificados" in sec_sin.inner_text()
-        sec_sin.locator('[data-rev="plegar-sin"]').click()
-        assert sec_sin.locator("tbody tr").count() == 2 and "Verificado" in sec_sin.inner_text()
-        sec_sin.locator('[data-rev="plegar-sin"]').click()
+        assert sec_sin.count() == 0, "despues del OK lo verificado sale de lo pendiente"
+        sec_res = page.locator("#cs-sec-res")
+        assert "Resueltas (2)" in sec_res.inner_text() and sec_res.locator("tbody tr").count() == 0
+        sec_res.locator('[data-rev="plegar-res"]').click()
+        assert sec_res.locator("tbody tr").count() == 2 and "Verificado" in sec_res.inner_text()
+        sec_res.locator('[data-rev="plegar-res"]').click()
         foto("9-secciones")
         assert page.locator("#cs-body tr[data-item]").count() == 2
         editar = page.locator("#cs-body tr", has_text="ZZ Yerba").locator("[data-editar]")

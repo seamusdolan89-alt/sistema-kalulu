@@ -709,7 +709,10 @@ const ControlStock = (() => {
     const pendientes = Motor.pendientes(st.suc);
     const tandas = [...new Set(pendientes.map(i => i.tanda_id))];
     if (st.sinAbierta !== null && !pendientes.length) st.sinAbierta = null;
-    const lineas = tandas.flatMap(t => Motor.itemsDeTanda(t));
+    const todas = tandas.flatMap(t => Motor.itemsDeTanda(t));
+    // Lo ya resuelto no se mezcla con lo pendiente: va plegado en "Resueltas".
+    const resueltas = todas.filter(i => i.estado !== 'pendiente');
+    const lineas = todas.filter(i => i.estado === 'pendiente');
     const usuarios = new Map(db().query('SELECT id, nombre FROM usuarios').map(u => [u.id, u.nombre]));
     const sin = lineas.filter(i => i.delta === 0);
     const con = lineas.filter(i => i.delta !== 0);
@@ -718,7 +721,7 @@ const ControlStock = (() => {
     const difsAprobables = difs.filter(i => !Motor.necesitaReconteo(i));   // las de recontar no se pueden aprobar
 
     const netoGrupo = new Map();
-    con.forEach(i => {
+    todas.filter(i => i.delta !== 0).forEach(i => {
       const g = st.unidadDe.get(i.producto_id);
       netoGrupo.set(g, (netoGrupo.get(g) || 0) + i.delta);
     });
@@ -766,6 +769,20 @@ const ControlStock = (() => {
 
     // Sin nada por confirmar, la sección de coincidencias se pliega sola.
     const verSin = st.sinAbierta ?? okas.length > 0;
+    const verRes = !!st.resAbierta;
+    const seccionRes = !resueltas.length ? '' : `
+      <section class="cs-card" id="cs-sec-res" style="margin-top:12px;">
+        <div class="cs-panel-fila">
+          <button class="cs-exp" data-rev="plegar-res" aria-expanded="${verRes}" aria-label="Mostrar u ocultar">${verRes ? '−' : '+'}</button>
+          <b>Resueltas (${resueltas.length})</b><span>ya aprobadas o verificadas de estas tandas</span>
+        </div>
+        ${verRes ? `<table style="margin-top:8px;"><thead><tr><th>Código</th><th>Descripción</th><th class="n">Sistema</th><th class="n">Contado</th>
+          <th class="n">Diferencia</th><th>Contó</th><th class="n">Estado</th></tr></thead><tbody>${resueltas.map(i => `<tr>
+          <td>${esc(producto(i).codigo || '')}</td><td>${esc(producto(i).nombre)}</td>
+          <td class="n">${num(i.stock_sistema)}</td><td class="n">${num(i.stock_contado)}</td>
+          <td class="n">${i.delta === 0 ? '—' : conSigno(i.delta)}</td>${quien(i)}
+          <td class="n"><span class="ok">${i.delta === 0 ? '✔ Verificado' : '✔ Ajustado'}</span></td></tr>`).join('')}</tbody></table>` : ''}
+      </section>`;
     const seccionSin = !sin.length ? '' : `
       <section class="cs-card" id="cs-sec-sin" style="margin-bottom:12px;">
         <div class="cs-panel-fila">
@@ -795,7 +812,7 @@ const ControlStock = (() => {
     const bajada = ge('cs-body').querySelector('.cs-revision')?.scrollTop || 0;
     ge('cs-body').innerHTML = `<div class="cs-revision">${!pendientes.length
       ? '<div class="cs-card cs-vacio">No hay conteos pendientes de revisión.</div>'
-      : seccionSin + seccionCon}</div>`;
+      : seccionSin + seccionCon + seccionRes}</div>`;
     st.lineas = { okas: okas.map(i => i.id), difs: difsAprobables.map(i => i.id) };
     renderInforme();
     ge('cs-body').querySelector('.cs-revision').scrollTop = bajada;
@@ -896,6 +913,7 @@ const ControlStock = (() => {
 
   async function accionRevision(accion, itemId) {
     if (accion === 'cerrar-informe') { st.informe = null; return renderRevision(); }
+    if (accion === 'plegar-res') { st.resAbierta = !st.resAbierta; return renderRevision(); }
     if (accion === 'plegar-sin') {
       st.sinAbierta = !(st.sinAbierta ?? st.lineas.okas.length > 0);
       return renderRevision();
