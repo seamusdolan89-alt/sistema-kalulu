@@ -170,7 +170,7 @@ export function filasExcel(d) {
   return {
     headers: ['Aprobado', 'Producto', 'Código', 'Categoría', 'Proveedor', 'Stock sistema', 'Contado', 'Diferencia',
       'Costo unitario', 'Diferencia a costo', 'Contó', 'Aprobó'],
-    data: d.lineas.map(l => [fechaHora(l.fecha_resolucion), l.producto, l.codigo || '', l.categoria || '', l.proveedor || '',
+    data: d.lineas.map(l => [l.fecha_resolucion || '', l.producto, l.codigo || '', l.categoria || '', l.proveedor || '',
       l.stock_sistema, l.stock_contado, l.delta, l.costo_unitario ?? '', l.valor ?? '', l.conto || '', l.aprobo || '']),
   };
 }

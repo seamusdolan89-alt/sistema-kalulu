@@ -14,7 +14,7 @@ import PreciosRef from './precios_referencia.js?v=2';
 // Unica via de impresion de etiquetas (marca "ultima impresion"): la usa "Bajas de Precio".
 import Etiquetas from './etiquetas.js';
 import CodigosProveedor from './codigos_proveedor.js';
-import * as ControlStockInforme from './control_stock_informe.js?v=2';
+import * as ControlStockInforme from './control_stock_informe.js?v=3';
 import Impresion from './impresion.js';
 
 const Informes = (() => {
@@ -3624,22 +3624,22 @@ const Informes = (() => {
       const data = rows.map(r => [r.codigo, r.nombre, r.categoria, r.proveedor,
         r.costo_actual, r.precio_actual, r.stock_actual, r.cant_vendida,
         r.costo_total, r.venta_total, r.utilidad, r.margen_pct]);
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { moneda: [4, 5, 8, 9, 10] } };
     }
     if (rep === 'control_stock') {
-      return { title, periodo, ...ControlStockInforme.filasExcel(rows) };
+      return { title, periodo, ...ControlStockInforme.filasExcel(rows), formatos: { fechaHora: [0], moneda: [8, 9] } };
     }
     if (rep === 'ventas_lineas') {
       const headers = ['N° Venta','Fecha','Hora','Vendedor','Cliente','Código','Producto','Categoría',
                        'Cantidad','Precio unitario','Descuento ítem','Subtotal','Costo unitario'];
       const data = rows.map(r => {
         const f = new Date(r.fecha);
-        return ['#' + r.venta_id.slice(-6), f.toLocaleDateString('es-AR'),
+        return ['#' + r.venta_id.slice(-6), diaLocalISO(f),
           f.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
           r.vendedor, r.cliente ? r.cliente.trim() : 'Consumidor final', r.codigo, r.producto, r.categoria,
           r.cantidad, r.precio_unitario, r.descuento_item, r.subtotal, r.costo_unitario];
       });
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { fecha: [1], moneda: [9, 10, 11, 12] } };
     }
     if (rep === 'compras_proveedor') {
       const headers = ['Fecha','Proveedor','Tipo','Comprobante','Neto','IVA 21%','IVA 10,5%','Imp. interno',
@@ -3655,12 +3655,12 @@ const Informes = (() => {
       const data = rows.map(r => {
         const fecha = new Date(r.fecha);
         const pagos = parsePagos(r.pagos_raw).map(p => `${MEDIO_LABEL[p.medio]||p.medio} $${p.monto.toFixed(2)}`).join(', ');
-        return ['#'+r.id.slice(-6), fecha.toLocaleDateString('es-AR'),
+        return ['#'+r.id.slice(-6), diaLocalISO(fecha),
           fecha.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}),
           r.vendedor, r.subtotal, r.descuento, r.total, pagos,
           r.cliente ? r.cliente.trim() : 'Consumidor final'];
       });
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { fecha: [1], moneda: [4, 5, 6] } };
     }
     if (rep === 'quiebres_stock') {
       const headers = ['Código','Producto','Proveedor','Grupo de sustitutos','Veces que quebró','Venía sin stock',
@@ -3684,31 +3684,31 @@ const Informes = (() => {
           r.ultimo_pago   ? r.ultimo_pago.slice(0,10)   : '',
           dias ?? '', cats[catIdx]];
       });
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { fecha: [4, 5, 6], moneda: [2, 3] } };
     }
     if (rep === 'bajas_precio') {
       const headers = ['Producto','Código','Precio antes','Precio actual','Baja %','Fecha de la baja','Stock','Etiqueta'];
       const data = rows.map(r => [r.nombre, r.codigo, r.precio_antes, r.precio_actual,
         Math.round(r.baja_pct * 10) / 10, r.fecha_baja ? r.fecha_baja.slice(0, 10) : '', r.stock_actual,
         r.etiqueta_al_dia ? 'Impresa' : 'Sin actualizar']);
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { fecha: [5], moneda: [2, 3] } };
     }
     if (rep === 'accesos_usuarios') {
       const headers = ['Usuario','Superficie','Equipo','Inicio','Cierre','Duración (min)','Cerró','Cómo se cerró','Siguiente ingreso en el equipo'];
       const data = rows.map(r => [r.usuario, r.superficie, r.equipo,
-        r.inicio ? fmtFechaHora(r.inicio) : '', r.cierre ? fmtFechaHora(r.cierre) : '',
+        r.inicio || '', r.cierre || '',
         r.duracion_min ?? '', r.cerro, COMO_CIERRE[r.como] || r.como, r.siguiente]);
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { fechaHora: [3, 4] } };
     }
     if (rep === 'resumen_diario') {
       const headers = ['Fecha','Ventas','Cobranza de ventas','Cobranza de deuda','Vuelto a favor','Otros ingresos',
                        'Total recibido','Efectivo','Mercado Pago','Tarjeta','Transferencia','Otros medios',
                        'Cta. Cte. (fiada)','Egresos','Neto','Descuento por redondeo de vuelto'];
-      const data = rows.map(r => [fmtFechaCorta(r.dia), r.num_ventas,
+      const data = rows.map(r => [r.dia, r.num_ventas,
         r.cobranza_ventas, r.cobranza_deuda, r.vuelto_favor, r.otros_ingresos,
         r.total_recibido, r.efectivo, r.mercadopago, r.tarjeta, r.transferencia, r.otros,
         r.cuenta_corriente, r.egresos, r.neto, r.descuento_redondeo]);
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { fecha: [0], moneda: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] } };
     }
     if (rep === 'salidas_stock') {
       const headers = ['Persona','Movimientos','Unidades','Consumo','Rotura','Vencimiento','Ajuste de stock','Valor a costo','Valor a precio de venta'];
@@ -3718,11 +3718,12 @@ const Informes = (() => {
         nombre: 'Detalle',
         headers: ['Fecha','Producto','Código','Motivo','Cantidad','Costo unitario','Precio de venta unitario',
                   'Valor a costo','Valor a precio de venta','Persona','Cargado por','Observaciones'],
-        data: salidasVisibles().map(d => [fmtFechaHora(d.fecha), d.producto, d.codigo || '',
+        formatos: { fechaHora: [0], moneda: [5, 6, 7, 8] },
+        data: salidasVisibles().map(d => [d.fecha, d.producto, d.codigo || '',
           motivoSalida(d.motivo), d.cantidad, d.costo_unitario, d.precio_venta_unitario,
           d.costo_total, d.venta_total, d.usuario, d.registrado_por || '', d.observaciones || '']),
       };
-      return { title, periodo, headers, data, detalle };
+      return { title, periodo, headers, data, detalle, formatos: { moneda: [7, 8] } };
     }
     if (rep === 'stock_muerto') {
       const headers = ['Código','Nombre','Categoría','Proveedor',
@@ -3733,7 +3734,7 @@ const Informes = (() => {
           r.stock_actual, r.costo, r.costo_inmovilizado,
           r.ultima_venta ? r.ultima_venta.slice(0,10) : 'Nunca', dias ?? 'Nunca'];
       });
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { fecha: [7], moneda: [5, 6] } };
     }
     if (rep === 'precios_etiquetas') {
       const verCostos = puedeVerCostos();
@@ -3775,7 +3776,11 @@ const Informes = (() => {
             ref?.zona?.cadenas ?? '', ref?.precio ? (ref.fuente === 'sepa' ? 'Precios Claros' : 'Web de Disco') : '');
         });
       }
-      return { title, periodo, headers, data };
+      const col = nombres => nombres.map(n => headers.indexOf(n)).filter(i => i >= 0);
+      return { title, periodo, headers, data, formatos: {
+        fecha: col(['Última compra', 'Última modificación de precio', 'Precio confirmado (último cambio u OK)',
+                    'Última impresión de etiqueta', 'Consultado el']),
+        moneda: col(['Costo actual', 'Precio actual', 'Nuevo precio', 'Precio Disco', 'Precio típico zona norte']) } };
     }
     if (rep === 'sustitutos_grupos') {
       const headers = ['Referencia','Código','Miembros','Stock total','¿Problema?','Detalle'];
@@ -3789,29 +3794,57 @@ const Informes = (() => {
     return null;
   }
 
+  // Día local 'AAAA-MM-DD' de una fecha/ISO (las ventas guardan UTC: el día que ve el usuario es el local).
+  function diaLocalISO(f) {
+    const d = f instanceof Date ? f : new Date(f);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  // Formatos reales de Excel. Cada informe declara en `formatos` los índices de columna: `fecha` (ISO 'AAAA-MM-DD…'),
+  // `fechaHora` (ISO con hora, en hora local) y `moneda` ($). Lo que no es una fecha válida (p. ej. 'Nunca') queda como texto.
+  // Se escriben números de serie de Excel (no Date) para evitar corrimientos de zona horaria.
+  const FORMATO_FECHA = 'dd/mm/yyyy', FORMATO_FECHA_HORA = 'dd/mm/yyyy hh:mm', FORMATO_MONEDA = '"$" #,##0.00;-"$" #,##0.00';
+
+  function aSerieExcel(valor, conHora) {
+    if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(valor)) return null;
+    if (!conHora) return Date.UTC(+valor.slice(0, 4), +valor.slice(5, 7) - 1, +valor.slice(8, 10)) / 86400000 + 25569;
+    const d = new Date(valor);
+    if (isNaN(d)) return null;
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 86400000 + 25569;
+  }
+
+  // Arma una hoja con formatos. `filasPrevias` = filas antes del encabezado (título, período…).
+  function hojaConFormatos(previas, headers, data, formatos = {}) {
+    const fecha = formatos.fecha || [], fechaHora = formatos.fechaHora || [], moneda = formatos.moneda || [];
+    const filas = data.map(f => f.map((v, c) => {
+      if (fecha.includes(c)) return aSerieExcel(v, false) ?? v;
+      if (fechaHora.includes(c)) return aSerieExcel(v, true) ?? v;
+      return v;
+    }));
+    const wsData = [...previas, headers, ...filas];
+    const ws = window.XLSX.utils.aoa_to_sheet(wsData);
+    ws['!cols'] = headers.map((_, c) => ({ wch: fecha.includes(c) ? 12 : fechaHora.includes(c) ? 17 : moneda.includes(c) ? 16 : 18 }));
+    for (let i = previas.length + 1; i < wsData.length; i++) {
+      headers.forEach((_, c) => {
+        const cel = ws[window.XLSX.utils.encode_cell({ r: i, c })];
+        if (!cel || cel.t !== 'n') return;
+        if (fecha.includes(c)) cel.z = FORMATO_FECHA;
+        else if (fechaHora.includes(c)) cel.z = FORMATO_FECHA_HORA;
+        else if (moneda.includes(c)) cel.z = FORMATO_MONEDA;
+      });
+    }
+    return ws;
+  }
+
   function exportExcel(rowsOverride = null, sinFiltros = false) {
     if (!window.XLSX) { alert('Librería XLSX no disponible.'); return; }
     const ed = buildExportRows(rowsOverride, sinFiltros);
     if (!ed) return;
-    const wsData = [[ed.title], [ed.periodo], [], ed.headers, ...ed.data];
-    // Columnas con formato real de Excel (fecha / $): el informe las declara en ed.formatos con su índice.
-    const colFecha = ed.formatos?.fecha || [], colMoneda = ed.formatos?.moneda || [];
-    colFecha.forEach(c => wsData.forEach((fila, i) => {
-      if (i < 4) return;
-      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(fila[c] || '');
-      if (m) fila[c] = Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 + 25569;   // número de serie de Excel: sin corrimientos de zona horaria
-    }));
-    const ws = window.XLSX.utils.aoa_to_sheet(wsData);
-    ws['!cols'] = ed.headers.map((_, c) => ({ wch: colFecha.includes(c) ? 12 : colMoneda.includes(c) ? 16 : 18 }));
-    for (let i = 4; i < wsData.length; i++) {
-      colFecha.forEach(c => { const cel = ws[window.XLSX.utils.encode_cell({ r: i, c })]; if (cel) cel.z = 'dd/mm/yyyy'; });
-      colMoneda.forEach(c => { const cel = ws[window.XLSX.utils.encode_cell({ r: i, c })]; if (cel) cel.z = '"$" #,##0.00;-"$" #,##0.00'; });
-    }
+    const ws = hojaConFormatos([[ed.title], [ed.periodo], []], ed.headers, ed.data, ed.formatos);
     const wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, ed.title.slice(0, 31));
     if (ed.detalle) {
-      const wsDet = window.XLSX.utils.aoa_to_sheet([ed.detalle.headers, ...ed.detalle.data]);
-      wsDet['!cols'] = ed.detalle.headers.map(() => ({ wch: 18 }));
+      const wsDet = hojaConFormatos([], ed.detalle.headers, ed.detalle.data, ed.detalle.formatos);
       window.XLSX.utils.book_append_sheet(wb, wsDet, ed.detalle.nombre);
     }
     window.XLSX.writeFile(wb, `${ed.title.replace(/\s+/g, '_')}_${state.desde || 'hoy'}.xlsx`);
@@ -3824,10 +3857,15 @@ const Informes = (() => {
       const s = String(cell == null ? '' : cell);
       return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g,'""')}"` : s;
     };
-    const colFecha = ed.formatos?.fecha || [];
-    if (colFecha.length) ed.data = ed.data.map(f => f.map((v, c) => colFecha.includes(c) ? fmtFechaCorta(v) : v));
-    const allRows = [[ed.title], [ed.periodo], [], ed.headers, ...ed.data,
-      ...(ed.detalle ? [[], [ed.detalle.nombre], ed.detalle.headers, ...ed.detalle.data] : [])];
+    // En el CSV las fechas se leen como el usuario las ve (dd/mm/aaaa [hh:mm]); los importes quedan como número.
+    const legibles = (data, formatos = {}) => data.map(f => f.map((v, c) => {
+      if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(v)) return v;
+      if ((formatos.fecha || []).includes(c)) return fmtFechaCorta(v);
+      if ((formatos.fechaHora || []).includes(c)) return fmtFechaHora(v);
+      return v;
+    }));
+    const allRows = [[ed.title], [ed.periodo], [], ed.headers, ...legibles(ed.data, ed.formatos),
+      ...(ed.detalle ? [[], [ed.detalle.nombre], ed.detalle.headers, ...legibles(ed.detalle.data, ed.detalle.formatos)] : [])];
     const csv = allRows.map(row => row.map(escCell).join(',')).join('\n');
     const blob = new Blob(['' + csv], { type: 'text/csv;charset=utf-8;' });
     const url  = URL.createObjectURL(blob);
