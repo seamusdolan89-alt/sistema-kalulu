@@ -3644,10 +3644,11 @@ const Informes = (() => {
     if (rep === 'compras_proveedor') {
       const headers = ['Fecha','Proveedor','Tipo','Comprobante','Neto','IVA 21%','IVA 10,5%','Imp. interno',
                        'Perc. IVA','Perc. IIBB','Otros / dif.','Total','Desglose impositivo'];
-      const data = rows.map(r => [fmtFechaCorta(r.fecha), r.proveedor, r.tipo, r.comprobante,
+      // fecha 'AAAA-MM-DD': el Excel la baja como fecha real y los importes con formato $ (ver exportExcel).
+      const data = rows.map(r => [r.fecha, r.proveedor, r.tipo, r.comprobante,
         r.neto, r.iva21, r.iva105, r.interno, r.percIva, r.percIibb, r.dif, r.total,
         r.discriminado ? 'Sí' : 'No (importe único)']);
-      return { title, periodo, headers, data };
+      return { title, periodo, headers, data, formatos: { fecha: [0], moneda: [4, 5, 6, 7, 8, 9, 10, 11] } };
     }
     if (rep === 'ventas_transaccion') {
       const headers = ['N° Venta','Fecha','Hora','Vendedor','Subtotal','Descuento','Total','Forma de pago','Cliente'];
@@ -3793,8 +3794,19 @@ const Informes = (() => {
     const ed = buildExportRows(rowsOverride, sinFiltros);
     if (!ed) return;
     const wsData = [[ed.title], [ed.periodo], [], ed.headers, ...ed.data];
+    // Columnas con formato real de Excel (fecha / $): el informe las declara en ed.formatos con su índice.
+    const colFecha = ed.formatos?.fecha || [], colMoneda = ed.formatos?.moneda || [];
+    colFecha.forEach(c => wsData.forEach((fila, i) => {
+      if (i < 4) return;
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(fila[c] || '');
+      if (m) fila[c] = Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 + 25569;   // número de serie de Excel: sin corrimientos de zona horaria
+    }));
     const ws = window.XLSX.utils.aoa_to_sheet(wsData);
-    ws['!cols'] = ed.headers.map(() => ({ wch: 18 }));
+    ws['!cols'] = ed.headers.map((_, c) => ({ wch: colFecha.includes(c) ? 12 : colMoneda.includes(c) ? 16 : 18 }));
+    for (let i = 4; i < wsData.length; i++) {
+      colFecha.forEach(c => { const cel = ws[window.XLSX.utils.encode_cell({ r: i, c })]; if (cel) cel.z = 'dd/mm/yyyy'; });
+      colMoneda.forEach(c => { const cel = ws[window.XLSX.utils.encode_cell({ r: i, c })]; if (cel) cel.z = '"$" #,##0.00;-"$" #,##0.00'; });
+    }
     const wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, ed.title.slice(0, 31));
     if (ed.detalle) {
@@ -3812,6 +3824,8 @@ const Informes = (() => {
       const s = String(cell == null ? '' : cell);
       return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g,'""')}"` : s;
     };
+    const colFecha = ed.formatos?.fecha || [];
+    if (colFecha.length) ed.data = ed.data.map(f => f.map((v, c) => colFecha.includes(c) ? fmtFechaCorta(v) : v));
     const allRows = [[ed.title], [ed.periodo], [], ed.headers, ...ed.data,
       ...(ed.detalle ? [[], [ed.detalle.nombre], ed.detalle.headers, ...ed.detalle.data] : [])];
     const csv = allRows.map(row => row.map(escCell).join(',')).join('\n');

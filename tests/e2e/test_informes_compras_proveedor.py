@@ -9,6 +9,7 @@ total) para contrastarlo con el CMV. Con la UI real y datos sembrados:
 - aviso de remitos sin facturar
 - impuestos abiertos como en la cabecera de Compras: IVA 21%, IVA 10,5%, imp. interno, perc. IVA, perc. IIBB
 - totales: neto 1400, IVA 21% 189, IVA 10,5% 52,5, interno 30, perc. 20 y 15, total 1706,5; el CSV trae las mismas filas
+- el Excel baja con fecha real (dd/mm/aaaa) y los importes numericos con formato $
 - el permiso can_informes_compras_proveedor existe
 
 Correr (server en :8765):  python tests/e2e/test_informes_compras_proveedor.py
@@ -93,6 +94,23 @@ def main():
             assert h in csv, f"BUG: falta la columna {h} en el CSV"
         assert "-121" in csv, f"BUG: la NC deberia salir negativa en el CSV:\n{csv[:700]}"
         print("OK - el CSV trae las filas y la NC en negativo")
+
+        with page.expect_download() as dl:
+            page.locator("#inf-btn-excel").click()
+        import datetime
+        import io
+        import openpyxl
+        ws = openpyxl.load_workbook(io.BytesIO(open(dl.value.path(), "rb").read())).active
+        hoy = datetime.date.today()
+        filas = [r for r in ws.iter_rows(min_row=5) if r[1].value]
+        assert len(filas) == 3, f"BUG: el Excel deberia traer 3 filas de datos: {len(filas)}"
+        for r in filas:
+            assert isinstance(r[0].value, datetime.datetime) and r[0].value.date() == hoy, f"BUG: la fecha no es una fecha de Excel o corre un dia: {r[0].value!r}"
+            assert "yyyy" in r[0].number_format.lower(), f"BUG: la fecha no tiene formato de fecha: {r[0].number_format}"
+            for c in range(4, 12):
+                assert isinstance(r[c].value, (int, float)), f"BUG: el importe de la col {c} no es numero: {r[c].value!r}"
+                assert "$" in r[c].number_format, f"BUG: la col {c} no tiene formato $: {r[c].number_format}"
+        print("OK - el Excel baja con fechas reales y los importes con formato $")
 
         assert not errors, f"Errores JS: {errors}"
         browser.close()
