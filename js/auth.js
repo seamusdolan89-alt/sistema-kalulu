@@ -91,6 +91,7 @@
     { key: 'can_informes_analitica_producto',   label: 'Análisis de Productos',               grupo: 'Informes', riesgo: 'bajo',  tipo: 'bool', default: false, requiere: 'can_informes' },
     { key: 'can_informes_ventas_transaccion',   label: 'Ventas por Transacción',               grupo: 'Informes', riesgo: 'bajo',  tipo: 'bool', default: false, requiere: 'can_informes' },
     { key: 'can_informes_ventas_lineas',       label: 'Ventas por línea de ticket',           grupo: 'Informes', riesgo: 'bajo',  tipo: 'bool', default: false, requiere: 'can_informes' },
+    { key: 'can_informes_compras_proveedor',   label: 'Compras a Proveedores',                grupo: 'Informes', riesgo: 'medio', tipo: 'bool', default: false, requiere: 'can_informes' },
     { key: 'can_informes_quiebres_stock',       label: 'Quiebres de Stock',                   grupo: 'Informes', riesgo: 'bajo',  tipo: 'bool', default: false, requiere: 'can_informes' },
     { key: 'can_informes_control_stock',        label: 'Controles de Stock',                   grupo: 'Informes', riesgo: 'medio', tipo: 'bool', default: false, requiere: 'can_informes' },
     { key: 'can_informes_ventas_vendedor',      label: 'Ventas por Vendedor',                 grupo: 'Informes', riesgo: 'bajo',  tipo: 'bool', default: false, requiere: 'can_informes' },

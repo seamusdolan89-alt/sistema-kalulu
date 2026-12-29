@@ -25,6 +25,7 @@ const Informes = (() => {
     { id: 'analitica_producto', label: 'Análisis de Productos' },
     { id: 'ventas_transaccion', label: 'Ventas por Transacción' },
     { id: 'ventas_lineas',      label: 'Ventas por línea de ticket' },
+    { id: 'compras_proveedor',  label: 'Compras a Proveedores' },
     { id: 'quiebres_stock',     label: 'Quiebres de Stock' },
     { id: 'control_stock',      label: 'Controles de Stock' },
     { id: 'ventas_vendedor',    label: 'Ventas por Vendedor' },
@@ -269,6 +270,111 @@ const Informes = (() => {
                 </tr>`;
               }).join('')}
             </tbody>
+          </table>
+        </div>
+      `}
+    `;
+  }
+
+  // ── REPORT: Compras a Proveedores (29/12/2026) ──────────────────────────────
+  // Cuánto se gastó en mercadería, comprobante por comprobante: fecha, proveedor, neto, impuestos y
+  // total — para contrastarlo con el CMV de "Ventas por Producto". compras.total es el importe COMPLETO
+  // de la factura (con IVA, internos y percepciones). Solo la Factura A trae el neto y el IVA discriminados
+  // (subtotal_neto/iva_105/iva_21): en B, C, ticket y remito valorizado el importe es uno solo, así que
+  // sale entero como neto y se marca "sin discriminar". "Otros impuestos" = lo que queda entre el total y
+  // neto+IVA (interno + percepciones). Las notas de crédito de proveedor restan (filas en negativo).
+  function queryComprasProveedor() {
+    const sid = state.sucursalId, desde = state.desde, hasta = state.hasta;
+    const db = window.SGA_DB;
+    const compras = db.query(`
+      SELECT c.id, substr(c.fecha, 1, 10) AS fecha, COALESCE(pr.razon_social, '(sin proveedor)') AS proveedor,
+             c.condicion_compra, c.factura_pv, c.numero_factura, COALESCE(c.estado, 'confirmada') AS estado,
+             COALESCE(c.total, 0) AS total, COALESCE(c.subtotal_neto, 0) AS subtotal_neto,
+             COALESCE(c.iva_105, 0) + COALESCE(c.iva_21, 0) AS iva
+      FROM compras c
+      LEFT JOIN proveedores pr ON pr.id = c.proveedor_id
+      WHERE c.sucursal_id = ? AND substr(c.fecha, 1, 10) BETWEEN ? AND ?
+        AND COALESCE(c.estado, 'confirmada') NOT IN ('anulada', 'borrador')
+    `, [sid, desde, hasta]);
+    const ncs = db.query(`
+      SELECT pp.id, substr(pp.fecha, 1, 10) AS fecha, COALESCE(pr.razon_social, '(sin proveedor)') AS proveedor,
+             pp.condicion_nc, pp.numero_comprobante, COALESCE(pp.nc_provisoria, 0) AS provisoria,
+             COALESCE((SELECT SUM(m.monto) FROM pagos_proveedores_metodos m
+                       WHERE m.pago_id = pp.id AND m.metodo = 'nota_credito'), 0) AS total,
+             COALESCE(pp.subtotal_neto, 0) AS subtotal_neto, COALESCE(pp.iva_105, 0) + COALESCE(pp.iva_21, 0) AS iva
+      FROM pagos_proveedores pp
+      LEFT JOIN proveedores pr ON pr.id = pp.proveedor_id
+      WHERE pp.tipo = 'nota_credito' AND (pp.sucursal_id = ? OR pp.sucursal_id IS NULL)
+        AND substr(pp.fecha, 1, 10) BETWEEN ? AND ?
+    `, [sid, desde, hasta]);
+    const remitos = db.query(`
+      SELECT COUNT(*) AS n FROM remitos
+      WHERE sucursal_id = ? AND estado = 'pendiente' AND substr(fecha, 1, 10) BETWEEN ? AND ?
+    `, [sid, desde, hasta])[0]?.n || 0;
+
+    const armar = (r, signo, tipo, comprobante) => {
+      const total = signo * (r.total || 0);
+      const discriminado = r.subtotal_neto > 0.005;
+      const neto = discriminado ? signo * r.subtotal_neto : total;
+      const iva  = discriminado ? signo * r.iva : 0;
+      const otros = Math.round((total - neto - iva) * 100) / 100;
+      return { fecha: r.fecha, proveedor: r.proveedor, tipo, comprobante, neto, iva, otros, total, discriminado, nc: signo < 0,
+               provisoria: !!r.provisoria };
+    };
+    const filas = [
+      ...compras.map(r => armar(r, 1, r.condicion_compra || 'Compra',
+        r.numero_factura ? ((r.factura_pv ? r.factura_pv + '-' : '') + r.numero_factura) : '')),
+      ...ncs.filter(r => r.total > 0.005).map(r => armar(r, -1,
+        'Nota de crédito' + (r.condicion_nc ? ' ' + r.condicion_nc : '') + (r.provisoria ? ' (provisoria)' : ''),
+        r.numero_comprobante || '')),
+    ];
+    filas.sort((a, b) => b.fecha.localeCompare(a.fecha) || a.proveedor.localeCompare(b.proveedor));
+    filas.remitosPendientes = remitos;
+    return filas;
+  }
+
+  function renderComprasProveedor(rows) {
+    const sum = (arr, k) => arr.reduce((s, r) => s + (r[k] || 0), 0);
+    const compras = rows.filter(r => !r.nc), ncs = rows.filter(r => r.nc);
+    const impuestos = sum(rows, 'iva') + sum(rows, 'otros');
+    const sinDesglose = compras.filter(r => !r.discriminado).length;
+    return `
+      ${reportHeader('Compras a Proveedores')}
+      <div class="inf-kpi-row">
+        <div class="inf-kpi"><div class="inf-kpi-label">Comprobantes</div><div class="inf-kpi-value">${fmtNum(compras.length)}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">Compras (total)</div><div class="inf-kpi-value">${fmtPeso(sum(compras, 'total'))}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">Notas de crédito</div><div class="inf-kpi-value">${fmtPeso(sum(ncs, 'total'))}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">Neto</div><div class="inf-kpi-value">${fmtPeso(sum(rows, 'neto'))}</div></div>
+        <div class="inf-kpi"><div class="inf-kpi-label">Impuestos</div><div class="inf-kpi-value">${fmtPeso(impuestos)}</div></div>
+        <div class="inf-kpi highlight"><div class="inf-kpi-label">Total (compras − notas de crédito)</div><div class="inf-kpi-value">${fmtPeso(sum(rows, 'total'))}</div></div>
+      </div>
+      ${rows.remitosPendientes ? `<div class="inf-q-aviso">Hay ${rows.remitosPendientes} remito(s) sin facturar en el período: la mercadería ya entró al stock pero no tiene importe, así que no figura acá hasta que se cargue su factura.</div>` : ''}
+      ${sinDesglose ? `<div class="inf-q-aviso">${sinDesglose} comprobante(s) sin neto/IVA discriminado (Factura B, C, ticket…): figuran enteros como neto, marcados con *.</div>` : ''}
+      ${rows.length === 0 ? `<div class="inf-empty">No hay compras en el período seleccionado.</div>` : `
+        <div class="inf-table-wrap">
+          <table class="inf-table">
+            <thead><tr>
+              <th>Fecha</th><th>Proveedor</th><th>Comprobante</th>
+              <th class="num">Neto</th><th class="num">IVA</th><th class="num">Otros imp.</th><th class="num">Total</th>
+            </tr></thead>
+            <tbody>
+              ${rows.map(r => `<tr${r.nc ? ' class="text-danger"' : ''}>
+                <td>${esc(fmtFechaCorta(r.fecha))}</td>
+                <td>${esc(r.proveedor)}</td>
+                <td>${esc(r.tipo)}${r.comprobante ? ' · <span class="mono">' + esc(r.comprobante) + '</span>' : ''}</td>
+                <td class="num">${fmtPeso(r.neto)}${r.discriminado ? '' : ' *'}</td>
+                <td class="num">${fmtPeso(r.iva)}</td>
+                <td class="num">${fmtPeso(r.otros)}</td>
+                <td class="num bold">${fmtPeso(r.total)}</td>
+              </tr>`).join('')}
+            </tbody>
+            <tfoot><tr>
+                <td colspan="3" class="bold">Total</td>
+                <td class="num bold">${fmtPeso(sum(rows, 'neto'))}</td>
+                <td class="num bold">${fmtPeso(sum(rows, 'iva'))}</td>
+                <td class="num bold">${fmtPeso(sum(rows, 'otros'))}</td>
+                <td class="num bold">${fmtPeso(sum(rows, 'total'))}</td>
+            </tr></tfoot>
           </table>
         </div>
       `}
@@ -1302,6 +1408,10 @@ const Informes = (() => {
           case 'ventas_lineas':
             state.data = queryVentasLineas();
             resultsEl.innerHTML = renderVentasLineas(state.data);
+            break;
+          case 'compras_proveedor':
+            state.data = queryComprasProveedor();
+            resultsEl.innerHTML = renderComprasProveedor(state.data);
             break;
           case 'quiebres_stock':
             state.data = queryQuiebresStock();
@@ -3519,6 +3629,12 @@ const Informes = (() => {
           r.vendedor, r.cliente ? r.cliente.trim() : 'Consumidor final', r.codigo, r.producto, r.categoria,
           r.cantidad, r.precio_unitario, r.descuento_item, r.subtotal, r.costo_unitario];
       });
+      return { title, periodo, headers, data };
+    }
+    if (rep === 'compras_proveedor') {
+      const headers = ['Fecha','Proveedor','Tipo','Comprobante','Neto','IVA','Otros impuestos','Total','Neto/IVA discriminado'];
+      const data = rows.map(r => [fmtFechaCorta(r.fecha), r.proveedor, r.tipo, r.comprobante,
+        r.neto, r.iva, r.otros, r.total, r.nc ? '' : (r.discriminado ? 'Sí' : 'No (importe único)')]);
       return { title, periodo, headers, data };
     }
     if (rep === 'ventas_transaccion') {
