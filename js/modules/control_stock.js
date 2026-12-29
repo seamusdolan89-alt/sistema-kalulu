@@ -10,7 +10,7 @@
 import Motor from './control_stock_motor.js?v=4';
 import Buscador from './buscador_productos.js?v=4';
 import Grupos from './grupos_sustitutos.js?v=2';
-import { analizar, documento } from './control_stock_informe.js?v=2';
+import { analizar, documento } from './control_stock_informe.js?v=3';
 import Impresion from './impresion.js';
 
 const ControlStock = (() => {
