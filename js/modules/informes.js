@@ -2445,10 +2445,22 @@ const Informes = (() => {
     CAMPOS.forEach(k => { tot[k] = rows.reduce((a, r) => a + (r[k] || 0), 0); });
     const celda = v => `<td class="num">${v > 0.005 ? fmtPeso(v) : '—'}</td>`;
 
+    // Venta promedio diaria: lo vendido (cobrado + fiado) sobre los días CORRIDOS del
+    // período filtrado (no solo los días con movimiento). Si el rango llega a una fecha
+    // futura se corta en hoy, para no diluir el promedio con días que todavía no pasaron.
+    const msDia = 86400000;
+    const aMs = s => { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return Date.UTC(y, m - 1, d); };
+    const hoyMs = aMs(diaLocalISO(new Date()));
+    const finMs = Math.min(aMs(state.hasta), hoyMs);
+    const diasPeriodo = Math.max(1, Math.round((finMs - aMs(state.desde)) / msDia) + 1);
+    const ventaTotal = tot.cobranza_ventas + tot.cuenta_corriente;
+    const ventaPromedio = ventaTotal / diasPeriodo;
+
     return `
       ${reportHeader('Resumen Diario de Caja')}
       <div class="inf-kpi-row">
         <div class="inf-kpi"><div class="inf-kpi-label">Ventas totales</div><div class="inf-kpi-value">${fmtNum(tot.num_ventas)}</div></div>
+        <div class="inf-kpi" id="inf-kpi-venta-promedio" title="Ventas del período (cobradas + fiadas) divididas por los ${diasPeriodo} días corridos del período"><div class="inf-kpi-label">Venta promedio diaria</div><div class="inf-kpi-value">${fmtPeso(ventaPromedio)}</div><div class="text-muted" style="font-size:11px;margin-top:2px">${fmtPeso(ventaTotal)} en ${diasPeriodo} día${diasPeriodo === 1 ? '' : 's'}</div></div>
         <div class="inf-kpi highlight"><div class="inf-kpi-label">Total recibido</div><div class="inf-kpi-value">${fmtPeso(tot.total_recibido)}</div></div>
         <div class="inf-kpi"><div class="inf-kpi-label">Cobranza de ventas</div><div class="inf-kpi-value">${fmtPeso(tot.cobranza_ventas)}</div></div>
         <div class="inf-kpi"><div class="inf-kpi-label">Cobranza de deuda</div><div class="inf-kpi-value">${fmtPeso(tot.cobranza_deuda)}</div></div>
