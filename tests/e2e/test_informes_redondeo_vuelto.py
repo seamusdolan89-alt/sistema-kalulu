@@ -88,6 +88,13 @@ def main():
             f"Debería sumar 70+30=100 (sin el descuento normal de la venta 3): {kpi_valor!r}"
         )
 
+        # KPI "Venta promedio diaria": un solo dia => promedio = lo vendido ese dia
+        prom = page.locator("#inf-kpi-venta-promedio")
+        assert prom.count() == 1, "Falta el KPI Venta promedio diaria"
+        assert "en 1 día" in prom.inner_text(), prom.inner_text()
+        cobr = page.locator(".inf-kpi", has_text="Cobranza de ventas").locator(".inf-kpi-value").inner_text()
+        assert prom.locator(".inf-kpi-value").inner_text() == cobr, (prom.inner_text(), cobr)
+
         assert not errors, f"Errores JS en pantalla: {errors}"
 
         context.close()
